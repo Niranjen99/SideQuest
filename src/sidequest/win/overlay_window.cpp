@@ -39,11 +39,13 @@ constexpr int kOpacityHotkeyStep = 10;
 
 constexpr UINT kSettingsClosedMessage = WM_APP + 2;
 constexpr UINT kTrayMessage = WM_APP + 3;
+constexpr UINT kFreePlayerMessage = WM_APP + 4;
+constexpr UINT_PTR kFreeTimer = 5;  // runs only while hidden
 constexpr wchar_t kAutostartName[] = L"SideQuest";
 
 enum MenuId : UINT {
     kMenuPlayClipboard = 1, kMenuTogglePlay, kMenuBack, kMenuForward,
-    kMenuClickThrough, kMenuHide, kMenuSettings, kMenuExit,
+    kMenuClickThrough, kMenuHide, kMenuSettings, kMenuExit, kMenuPageBack, kMenuHome,
     kMenuCorners = 200,  // + Corners value
 };
 
@@ -382,6 +384,14 @@ LRESULT OverlayWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
 
+        case kFreePlayerMessage:
+            // Posted, not done inside the page's answer: the player isn't deleted from its own callback.
+            if (hidden_ && player_) {
+                player_.reset();  // closes the browser processes
+                resume_url_ = freeing_url_;
+            }
+            return 0;
+
         case kSettingsClosedMessage:
             // Deleted here, after the window's own messages have finished, not inside them.
             settings_window_.reset();
@@ -400,6 +410,9 @@ LRESULT OverlayWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             } else if (wp == kSaveTimer) {
                 KillTimer(hwnd_, kSaveTimer);
                 save();
+            } else if (wp == kFreeTimer) {
+                KillTimer(hwnd_, kFreeTimer);
+                try_free_player();
             }
             return 0;
 
@@ -656,6 +669,11 @@ void OverlayWindow::open_settings_window() {
         apply_look();
         if (final) save();  // once per drag, not for every pixel
     };
+    callbacks.free_memory_changed = [this](int seconds) {
+        settings_.free_memory_after_s = seconds;
+        SetTimer(hwnd_, kSaveTimer, kSaveDelayMs, nullptr);  // typing "600" saves once
+        arm_free_timer();
+    };
     callbacks.closed = [this] {
         if (hotkeys_paused_) {
             hotkeys_paused_ = false;
@@ -664,7 +682,7 @@ void OverlayWindow::open_settings_window() {
         PostMessageW(hwnd_, kSettingsClosedMessage, 0, 0);
     };
     settings_window_ = std::make_unique<SettingsWindow>(instance_, hwnd_, settings_.hotkeys, settings_.opacity,
-                                                        std::move(callbacks));
+                                                        settings_.free_memory_after_s, std::move(callbacks));
 }
 
 // ---- modes ----
@@ -694,7 +712,9 @@ void OverlayWindow::set_hidden(bool hidden) {
         bar_->hide();
         ShowWindow(hwnd_, SW_HIDE);
         if (player_) player_->set_visible(false);
+        arm_free_timer();
     } else {
+        KillTimer(hwnd_, kFreeTimer);
         ensure_player();
         player_->set_visible(true);
         ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
@@ -759,10 +779,36 @@ void OverlayWindow::ensure_player() {
     };
     player_ = std::make_unique<WebPlayer>(hwnd_, profile_dir_, extensions_dir_, std::move(callbacks));
     if (!pending_url_.empty()) {
-        player_->open(pending_url_);
-        pending_url_.clear();
+        player_->open(pending_url_);  // a new link wins over the video from before
+    } else if (resume_url_) {
+        // The browser was closed to free memory: the same video at the same second, paused as it was.
+        if (!resume_url_->empty()) player_->open(*resume_url_, /*paused=*/true);
     }
+    pending_url_.clear();
+    resume_url_.reset();
     layout();
+}
+
+void OverlayWindow::arm_free_timer() {
+    KillTimer(hwnd_, kFreeTimer);
+    if (hidden_ && player_ && settings_.free_memory_after_s > 0) {
+        SetTimer(hwnd_, kFreeTimer, static_cast<UINT>(settings_.free_memory_after_s) * 1000u, nullptr);
+    }
+}
+
+// Hidden long enough: close the browser, unless something is playing (Hide is also how you listen
+// with the player out of sight). Then ask again after the same time.
+void OverlayWindow::try_free_player() {
+    if (!hidden_ || !player_) return;
+    player_->get_snapshot([this](std::optional<PlayerSnapshot> snapshot) {
+        if (!hidden_ || !player_) return;  // shown again while the page was answering
+        if (snapshot && is_playing(*snapshot)) {
+            arm_free_timer();
+            return;
+        }
+        freeing_url_ = snapshot ? resume_url(*snapshot) : L"";
+        PostMessageW(hwnd_, kFreePlayerMessage, 0, 0);
+    });
 }
 
 void OverlayWindow::show_tray_menu() {
@@ -801,6 +847,9 @@ void OverlayWindow::show_menu(POINT screen_point) {
 
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kMenuPlayClipboard, L"Play link from clipboard");
+    // Greyed out when there is no page to go back to.
+    AppendMenuW(menu, MF_STRING | (player_ && player_->can_go_back() ? 0 : MF_GRAYED), kMenuPageBack, L"Back");
+    AppendMenuW(menu, MF_STRING, kMenuHome, L"YouTube home");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuTogglePlay, with_hotkey(L"Play / pause", Action::TogglePlay).c_str());
     AppendMenuW(menu, MF_STRING, kMenuBack, with_hotkey(L"Back 10 s", Action::SeekBack).c_str());
@@ -831,6 +880,10 @@ void OverlayWindow::show_menu(POINT screen_point) {
     }
     switch (command) {
         case kMenuPlayClipboard: play_clipboard_link(); break;
+        case kMenuPageBack:
+            if (player_) player_->go_back();
+            break;
+        case kMenuHome: open_url(L"https://www.youtube.com/"); break;
         case kMenuTogglePlay: do_action(Action::TogglePlay); break;
         case kMenuBack: do_action(Action::SeekBack); break;
         case kMenuForward: do_action(Action::SeekForward); break;

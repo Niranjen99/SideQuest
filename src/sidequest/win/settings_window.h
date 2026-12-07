@@ -24,9 +24,11 @@ public:
         std::function<void()> closed;                              // the window is gone
         // Live while the slider moves (final = false), then once more with final = true to save.
         std::function<void(int percent, bool final)> opacity_changed;
+        std::function<void(int seconds)> free_memory_changed;  // 0 = never
     };
 
-    SettingsWindow(HINSTANCE instance, HWND owner, const Hotkeys& current, int opacity, Callbacks callbacks);
+    SettingsWindow(HINSTANCE instance, HWND owner, const Hotkeys& current, int opacity, int free_memory_after_s,
+                   Callbacks callbacks);
     ~SettingsWindow();
 
     SettingsWindow(const SettingsWindow&) = delete;
@@ -64,6 +66,9 @@ private:
     HWND owner_ = nullptr;
     std::array<HWND, kActionCount> boxes_{};
     HWND slider_ = nullptr;
+    HWND memory_edit_ = nullptr;  // "free memory after" seconds
+    int free_memory_after_s_ = 0;
+    HBRUSH control_brush_ = nullptr;  // the edit box's background
     int opacity_ = 100;
     bool dragging_ = false;
     HWND reset_button_ = nullptr;

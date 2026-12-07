@@ -137,6 +137,31 @@ std::wstring take_string(LPWSTR s) {
     return result;
 }
 
+// "<state> <seconds> <video id or -> <playlist or ->", parsed by parse_player_snapshot(). Only the
+// id and list are sent, not location.href: no characters JSON would escape.
+constexpr wchar_t kSnapshotScript[] = LR"JS((() => {
+  const p = document.getElementById('movie_player');
+  if (!location.pathname.startsWith('/watch') || !p || !p.getPlayerState) return '-1 0 - -';
+  const d = p.getVideoData ? p.getVideoData() : {};
+  const list = new URLSearchParams(location.search).get('list');
+  return p.getPlayerState() + ' ' + Math.floor(p.getCurrentTime()) + ' ' + (d.video_id || '-') + ' ' + (list || '-');
+})())JS";
+
+// Reopened after memory was freed: it was paused, so pause it again as soon as the video itself
+// (not an ad) plays. Gives up after 30 s.
+constexpr wchar_t kPauseWhenPlayingScript[] = LR"JS((() => {
+  let tries = 0;
+  const timer = setInterval(() => {
+    const p = document.getElementById('movie_player');
+    if (p && p.getPlayerState && p.getPlayerState() === 1 && !p.classList.contains('ad-showing')) {
+      p.pauseVideo();
+      clearInterval(timer);
+    } else if (++tries > 300) {
+      clearInterval(timer);
+    }
+  }, 100);
+})())JS";
+
 }  // namespace
 
 WebPlayer::WebPlayer(HWND parent, const std::wstring& profile_dir, const std::wstring& extensions_dir,
@@ -233,6 +258,18 @@ HRESULT WebPlayer::on_controller(HRESULT result, ICoreWebView2Controller* contro
             if (callbacks_.title_changed) callbacks_.title_changed(take_string(title));
             return S_OK;
         }).Get(),
+        nullptr);
+
+    view_->add_NavigationCompleted(
+        Callback<ICoreWebView2NavigationCompletedEventHandler>(
+            [this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) {
+                if (pause_on_load_) {
+                    pause_on_load_ = false;
+                    view_->ExecuteScript(kPauseWhenPlayingScript, nullptr);
+                }
+                return S_OK;
+            })
+            .Get(),
         nullptr);
 
     // Links that would open a new window (target="_blank") open here instead.
@@ -370,7 +407,35 @@ void WebPlayer::set_bounds(const RECT& bounds) {
     }
 }
 
-void WebPlayer::open(const std::wstring& url) {
+bool WebPlayer::can_go_back() const {
+    BOOL can = FALSE;
+    if (view_) view_->get_CanGoBack(&can);
+    return can != FALSE;
+}
+
+void WebPlayer::go_back() {
+    if (view_) view_->GoBack();
+}
+
+void WebPlayer::get_snapshot(std::function<void(std::optional<PlayerSnapshot>)> done) {
+    if (!ready_) {
+        done(std::nullopt);
+        return;
+    }
+    view_->ExecuteScript(kSnapshotScript, Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+                                              [done = std::move(done)](HRESULT hr, LPCWSTR json) {
+                                                  std::wstring text = SUCCEEDED(hr) && json ? json : L"";
+                                                  if (text.size() >= 2 && text.front() == L'"' && text.back() == L'"') {
+                                                      text = text.substr(1, text.size() - 2);
+                                                  }
+                                                  done(parse_player_snapshot(text));
+                                                  return S_OK;
+                                              })
+                                              .Get());
+}
+
+void WebPlayer::open(const std::wstring& url, bool paused) {
+    pause_on_load_ = paused;
     if (ready_) {
         view_->Navigate(url.c_str());
     } else {

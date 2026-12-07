@@ -109,6 +109,10 @@ Settings settings_from_json(std::string_view text) {
         settings.opacity = std::clamp(*opacity, kMinOpacity, 100);
     }
 
+    if (const auto seconds = get_int(root, "free_memory_after_seconds")) {
+        settings.free_memory_after_s = std::clamp(*seconds, 0, kMaxFreeMemoryAfterS);
+    }
+
     if (const auto it = root.find("corners"); it != root.end() && it->is_string()) {
         const auto& value = it->get_ref<const std::string&>();
         for (Corners c : {Corners::Round, Corners::Small, Corners::Square}) {
@@ -138,6 +142,7 @@ std::string settings_to_json(const Settings& settings) {
     }
     root["opacity"] = settings.opacity;
     root["corners"] = corners_id(settings.corners);
+    root["free_memory_after_seconds"] = settings.free_memory_after_s;
     nlohmann::ordered_json hotkeys = nlohmann::ordered_json::object();
     for (int i = 0; i < kActionCount; ++i) {
         hotkeys[action_id(static_cast<Action>(i))] = format_hotkey(settings.hotkeys[i]);

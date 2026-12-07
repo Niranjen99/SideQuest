@@ -22,6 +22,7 @@ add_executable(sidequest_tests
   test_settings_file.cpp
   test_single_instance.cpp
   test_startup.cpp
+  test_player_snapshot.cpp
 )
 target_link_libraries(sidequest_tests PRIVATE sidequest_core GTest::gtest_main)
 

@@ -11,6 +11,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace sidequest::win {
@@ -65,6 +66,8 @@ private:
     void play_clipboard_link();
     void open_url(const std::wstring& url);
     void ensure_player();  // starts the browser the first time it is needed
+    void arm_free_timer();
+    void try_free_player();
     void show_tray_menu();
     void set_typing(bool typing);
     void set_hidden(bool hidden);
@@ -82,6 +85,9 @@ private:
     std::wstring profile_dir_;
     std::wstring extensions_dir_;
     std::wstring pending_url_;  // opened when the browser starts
+    // Set while the browser is closed to free memory: the video to reopen ("" = YouTube's home page).
+    std::optional<std::wstring> resume_url_;
+    std::wstring freeing_url_;
     std::unique_ptr<WebPlayer> player_;  // nullptr until the overlay is first shown
     std::unique_ptr<TrayIcon> tray_;
     UINT taskbar_created_ = 0;  // the message Explorer broadcasts when it (re)starts

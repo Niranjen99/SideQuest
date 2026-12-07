@@ -16,6 +16,7 @@ constexpr wchar_t kBoxClassName[] = L"SideQuest.HotkeyBox";
 constexpr wchar_t kSliderClassName[] = L"SideQuest.Slider";
 constexpr int kResetId = 100;
 constexpr int kCloseId = 101;
+constexpr int kMemoryId = 102;
 
 // Layout in pixels at 100% scaling.
 constexpr int kClientWidth = 470;
@@ -24,7 +25,9 @@ constexpr int kHeadingHeight = 28;
 constexpr int kIntroHeight = 44;
 constexpr int kSectionGap = 14;
 constexpr int kOpacityTop = kMargin + kHeadingHeight;                // the opacity row
-constexpr int kHotkeysTop = kOpacityTop + 46 + kSectionGap;          // the "Hotkeys" heading
+constexpr int kMemoryTop = kOpacityTop + 46;                          // the "free memory" row
+constexpr int kHotkeysTop = kMemoryTop + 46 + kSectionGap;           // the "Hotkeys" heading
+constexpr int kMemoryEditWidth = 90;
 constexpr int kRowsTop = kHotkeysTop + kHeadingHeight + kIntroHeight;  // the first hotkey row
 constexpr int kOpacityStep = 5;  // arrow keys and the mouse wheel
 constexpr int kRowHeight = 46;
@@ -93,8 +96,9 @@ void register_classes(HINSTANCE instance, WNDPROC window_proc, WNDPROC box_proc,
 }  // namespace
 
 SettingsWindow::SettingsWindow(HINSTANCE instance, HWND owner, const Hotkeys& current, int opacity,
-                               Callbacks callbacks)
-    : owner_(owner), hotkeys_(current), callbacks_(std::move(callbacks)), opacity_(opacity) {
+                               int free_memory_after_s, Callbacks callbacks)
+    : owner_(owner), hotkeys_(current), callbacks_(std::move(callbacks)), opacity_(opacity),
+      free_memory_after_s_(free_memory_after_s) {
     register_classes(instance, &SettingsWindow::window_proc, &SettingsWindow::box_proc,
                      &SettingsWindow::slider_proc);
 
@@ -129,6 +133,7 @@ SettingsWindow::SettingsWindow(HINSTANCE instance, HWND owner, const Hotkeys& cu
 SettingsWindow::~SettingsWindow() {
     if (hwnd_) DestroyWindow(hwnd_);
     if (background_brush_) DeleteObject(background_brush_);
+    if (control_brush_) DeleteObject(control_brush_);
     if (font_) DeleteObject(font_);
     if (small_font_) DeleteObject(small_font_);
     if (heading_font_) DeleteObject(heading_font_);
@@ -162,6 +167,12 @@ void SettingsWindow::create_children() {
     }
     slider_ = CreateWindowExW(0, kSliderClassName, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 10, 10, hwnd_,
                               nullptr, instance, nullptr);
+    // ES_NUMBER: digits only. (The starting text sends no EN_CHANGE.)
+    memory_edit_ = CreateWindowExW(0, L"EDIT", std::to_wstring(free_memory_after_s_).c_str(),
+                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL,
+                                   0, 0, 10, 10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMemoryId)),
+                                   instance, nullptr);
+    SendMessageW(memory_edit_, EM_SETLIMITTEXT, 5, 0);  // up to 99999; the setting caps at a day
     reset_button_ = CreateWindowExW(0, L"BUTTON", L"Reset hotkeys", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                     0, 0, 10, 10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kResetId)), instance, nullptr);
     close_button_ = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 10,
@@ -173,6 +184,9 @@ void SettingsWindow::layout() {
     // The slider is as wide as the boxes below it and sits in the same column.
     SetWindowPos(slider_, nullptr, box_x, scaled(kOpacityTop + (kRowHeight - kBoxHeight) / 2), scaled(kBoxWidth),
                  scaled(kBoxHeight), SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(memory_edit_, nullptr, box_x, scaled(kMemoryTop + (kRowHeight - 26) / 2), scaled(kMemoryEditWidth),
+                 scaled(26), SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(memory_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (int i = 0; i < kActionCount; ++i) {
         const int row_top = scaled(kRowsTop + i * kRowHeight);
         SetWindowPos(boxes_[i], nullptr, box_x, row_top + scaled((kRowHeight - kBoxHeight) / 2),
@@ -192,6 +206,8 @@ void SettingsWindow::apply_theme() {
     palette_ = palette(dark_);
     if (background_brush_) DeleteObject(background_brush_);
     background_brush_ = CreateSolidBrush(palette_.background);
+    if (control_brush_) DeleteObject(control_brush_);
+    control_brush_ = CreateSolidBrush(palette_.control);
     set_dark_title_bar(hwnd_, dark_);
     // The system's own dark style for push buttons (the same name Explorer uses).
     const wchar_t* button_theme = dark_ ? L"DarkMode_Explorer" : nullptr;
@@ -200,6 +216,7 @@ void SettingsWindow::apply_theme() {
     InvalidateRect(hwnd_, nullptr, TRUE);
     for (HWND box : boxes_) InvalidateRect(box, nullptr, TRUE);
     InvalidateRect(slider_, nullptr, TRUE);
+    InvalidateRect(memory_edit_, nullptr, TRUE);
 }
 
 void SettingsWindow::refresh() {
@@ -313,8 +330,25 @@ LRESULT SettingsWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 refresh();
             } else if (LOWORD(wp) == kCloseId) {
                 DestroyWindow(hwnd_);
+            } else if (LOWORD(wp) == kMemoryId && HIWORD(wp) == EN_CHANGE) {
+                wchar_t text[16]{};
+                GetWindowTextW(memory_edit_, text, 16);
+                // ES_NUMBER allows only digits (pasting can still bring others: wcstol stops there).
+                const int seconds = std::clamp(static_cast<int>(wcstol(text, nullptr, 10)), 0, kMaxFreeMemoryAfterS);
+                if (seconds != free_memory_after_s_) {
+                    free_memory_after_s_ = seconds;
+                    if (callbacks_.free_memory_changed) callbacks_.free_memory_changed(seconds);
+                }
+                InvalidateRect(hwnd_, nullptr, TRUE);  // the "0 = never" note
             }
             return 0;
+
+        case WM_CTLCOLOREDIT: {  // the seconds box in the theme's colours
+            HDC dc = reinterpret_cast<HDC>(wp);
+            SetTextColor(dc, palette_.text);
+            SetBkColor(dc, palette_.control);
+            return reinterpret_cast<LRESULT>(control_brush_);
+        }
 
         case WM_LBUTTONDOWN:  // a click on empty space ends recording
             stop_capture();
@@ -411,7 +445,7 @@ void SettingsWindow::paint() {
     HGDIOBJ old_font = SelectObject(dc, heading_font_);
     SetTextColor(dc, palette_.text);
     RECT look{scaled(kMargin), scaled(kMargin), label_right, scaled(kMargin + kHeadingHeight)};
-    DrawTextW(dc, L"Look", -1, &look, DT_SINGLELINE | DT_TOP | DT_NOPREFIX);
+    DrawTextW(dc, L"General", -1, &look, DT_SINGLELINE | DT_TOP | DT_NOPREFIX);
     RECT hotkeys{scaled(kMargin), scaled(kHotkeysTop), label_right, scaled(kHotkeysTop + kHeadingHeight)};
     DrawTextW(dc, L"Hotkeys", -1, &hotkeys, DT_SINGLELINE | DT_TOP | DT_NOPREFIX);
 
@@ -419,6 +453,18 @@ void SettingsWindow::paint() {
     const std::wstring opacity = L"Opacity: " + std::to_wstring(opacity_) + L"%";
     RECT opacity_label{scaled(kMargin), scaled(kOpacityTop), label_right, scaled(kOpacityTop + kRowHeight)};
     DrawTextW(dc, opacity.c_str(), -1, &opacity_label, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+    RECT memory_label{scaled(kMargin), scaled(kMemoryTop), label_right, scaled(kMemoryTop + 26)};
+    DrawTextW(dc, L"Free memory after", -1, &memory_label, DT_SINGLELINE | DT_BOTTOM | DT_NOPREFIX);
+    const int unit_left = scaled(kClientWidth - kMargin - kBoxWidth + kMemoryEditWidth + 8);
+    RECT unit{unit_left, scaled(kMemoryTop), scaled(kClientWidth - kMargin), scaled(kMemoryTop + kRowHeight)};
+    DrawTextW(dc, L"seconds", -1, &unit, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(dc, small_font_);
+    SetTextColor(dc, palette_.dim_text);
+    RECT memory_note{scaled(kMargin), scaled(kMemoryTop + 26), label_right, scaled(kMemoryTop + kRowHeight)};
+    DrawTextW(dc, free_memory_after_s_ == 0 ? L"Never (0)" : L"while hidden and not playing; 0 = never", -1,
+              &memory_note, DT_SINGLELINE | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SetTextColor(dc, palette_.text);
 
     SelectObject(dc, small_font_);
     SetTextColor(dc, palette_.dim_text);

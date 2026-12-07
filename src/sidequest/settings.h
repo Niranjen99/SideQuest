@@ -31,10 +31,16 @@ enum class Corners { Round, Small, Square };
 
 inline constexpr int kMinOpacity = 20;  // percent; lower and the overlay is too easy to lose
 
+constexpr int kDefaultFreeMemoryAfterS = 600;
+constexpr int kMaxFreeMemoryAfterS = 86400;  // a day
+
 struct Settings {
     std::optional<Rect> window;  // last position and size in screen pixels; none = default place
     int opacity = 100;           // percent, kMinOpacity..100
     Corners corners = Corners::Round;
+    // Hidden and not playing for this long: the browser is closed to give its memory back, and
+    // the video reopens at the same second when shown. 0 = never.
+    int free_memory_after_s = kDefaultFreeMemoryAfterS;
     Hotkeys hotkeys = default_hotkeys();
 
     bool operator==(const Settings&) const = default;

@@ -2,7 +2,7 @@
 
 A small floating YouTube player for Windows that stays on top of your game, so you can watch videos while you play.
 
-> Phases 1 to 6 (window, YouTube player, hotkeys and looks, tray app, release, browser extensions) are done; game testing and FPS benchmarks come next.
+> Phases 1 to 7 (window, YouTube player, hotkeys and looks, tray app, release, browser extensions, memory saving) are done; game testing and FPS benchmarks come next.
 > SideQuest is not affiliated with YouTube or Google.
 
 ## Download
@@ -48,6 +48,7 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 - **Resize:** while the mouse is over the overlay a thin frame appears around the video; drag it at any edge or corner. The video stays 16:9. The place and size are remembered.
 - **Play a video:** copy a YouTube link (watch, youtu.be, Shorts, live, with or without a start time), right-click the bar or frame and choose **Play link from clipboard**.
 - **Controls:** YouTube's own controls appear when you hover over the video, including the ⚙ menu for quality and speed. The right-click menu also has Play / pause, Back 10 s and Forward 10 s.
+- **Back and home:** right-click → **Back** returns to the previous page (for example from a video to your search results); **YouTube home** opens the home page.
 - **Typing:** click into a text field (search, comments, sign-in) and the overlay takes the keyboard. Click back into your game and it goes back to never taking focus.
 - **Sign in:** without a video open the overlay shows YouTube's home page, where you can sign in. The sign-in is kept in `%LOCALAPPDATA%\SideQuest\WebView2`.
 - **Hotkeys** (work while the game has focus; change them under right-click → **Settings…**):
@@ -66,6 +67,7 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 - **Looks:** right-click → **Settings…** has an opacity slider (20–100%, changes live; arrow keys and the mouse wheel work too). Right-click → **Corners**: round, small round or square. Colours follow Windows' light or dark mode.
 - **Click-through:** the mouse goes straight to the game, and the overlay turns a little more see-through. Turn it off with its hotkey.
 - **Settings file:** `%LOCALAPPDATA%\SideQuest\settings.json`.
+- **Memory:** while the player is hidden and nothing is playing, SideQuest closes the browser after a set time (Settings → **Free memory after**, default 600 seconds, 0 = never) and gives its memory back. Show it again and the same video reopens at the same second, paused. Music playing with the player hidden is never interrupted.
 - **Browser extensions:** put an unpacked Chromium extension (a folder with a `manifest.json`) into `%LOCALAPPDATA%\SideQuest\Extensions\` (tray → **Open extensions folder**) and restart SideQuest. For example uBlock Origin Lite: download the `edge.zip` from its [releases](https://github.com/uBlockOrigin/uBOL-home/releases) and unzip it into a subfolder. Delete the folder to remove it. No extension is included with SideQuest. Note that blocking YouTube's ads is against YouTube's Terms of Service.
 - **A separate copy:** `sidequest.exe --data "D:\SomeFolder"` keeps settings, sign-in and extensions in that folder instead, and can run next to the normal copy (for example one signed in, one not).
 - **Exit:** right-click the bar or the tray icon and choose **Exit SideQuest**.
@@ -80,7 +82,8 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 - **YouTube's real watch page, not the embed player.** Many videos refuse to play embedded (errors 150/153). The watch page plays everything, keeps the sign-in (and Premium), and brings YouTube's own quality menu.
 - **The video fills the overlay with a stylesheet, not the Fullscreen API.** In WebView2 158, `requestFullscreen()` kept failing with "not granted", even after real input sent through the DevTools protocol. A script injected at page start adds a stylesheet that pins YouTube's player to the whole page on `/watch` pages. YouTube's security policy blocks `<style>` tags from other scripts, but a constructed stylesheet (`new CSSStyleSheet()` + `document.adoptedStyleSheets`) is allowed. YouTube changes videos without reloading the page, so the sheet is switched on its `yt-navigate-finish` event.
 - **Just the video, with a frame only on hover.** The browser window takes all mouse input over the video, so resizing needs a strip the overlay itself owns. Instead of a permanent black frame, the window grows outward by 6 px on every side while the mouse is over it, and the video is moved inward by the same amount: on screen the video doesn't move or change size, so nothing jumps and the page doesn't re-layout. The saved size is the video's, without the frame.
-- **Lives in the tray; the browser starts on first use.** With "Start with Windows" SideQuest mostly waits in the tray, so the WebView2 browser (about 700 MB with YouTube loaded) is only created the first time the player is shown. Measured: 1.8 MB private memory and no browser processes while waiting in the tray. After that, Hide keeps the browser alive so sound continues.
+- **Lives in the tray; the browser starts on first use.** With "Start with Windows" SideQuest mostly waits in the tray, so the WebView2 browser (about 700 MB with YouTube loaded) is only created the first time the player is shown. Measured: 1.8 MB private memory and no browser processes while waiting in the tray. After that, Hide keeps the browser alive so sound continues, until the memory saver below closes it.
+- **Freeing memory while hidden, without cutting off music.** A timer runs only while the player is hidden. When it fires, a page script answers `<state> <seconds> <video id> <playlist>`; playing or buffering means someone is listening, so the timer is simply armed again. Otherwise SideQuest remembers the video and closes the browser (`ICoreWebView2Controller::Close` ends all its processes). The answer is parsed by a pure, unit-tested function that also rebuilds the resume link through the same validation as pasted links, so nothing from the page reaches a URL unchecked. Only the id and playlist are sent, not `location.href`, to avoid JSON escaping. The player is deleted from a posted message, never from inside its own callback. YouTube links can't say "start paused", so after reopening, a script pauses the video the moment the real video (not an ad) starts. Measured (5 s setting, debug build): 8 browser processes using 736 MB went to 0, SideQuest itself 2.8 MB; showing it again took about 3 s and came back on the same video and second, paused.
 - **One copy per exe and data folder.** A named mutex (its name contains the exe's path and the `--data` folder, so a development build or a separate copy can run next to the normal one) detects a second start. The second copy finds the first one's window, which carries a hash of that key as a window property (`SetPropW`), sends it the link with `WM_COPYDATA` and exits (measured: 34 ms).
 - **Browser extensions, loaded before the first page.** WebView2 can load unpacked extensions (`AreBrowserExtensionsEnabled`, `ICoreWebView2Profile7::AddBrowserExtension`); the first page is opened only once they are in, so a blocker already works on it. WebView2 remembers extensions in the profile but can't say which folder each came from, so SideQuest keeps a small record (`installed.txt`, id and folder) and a pure, unit-tested `plan_extensions()` decides what to add, keep and remove. Two bugs the live tests found shaped it: adding an installed extension again reloads it, so it wasn't ready for the first page (ads came back after a restart); and WebView2 has two built-in extensions, which a naive "remove what isn't in the folder" deleted. Now installed ones are kept, and only extensions SideQuest added are ever removed. Measured on a fresh signed-out profile with uBlock Origin Lite: YouTube planned 0 ads per video (1–2 without it).
 - **Start with Windows without admin rights:** a value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The tray icon comes back by itself when Explorer restarts (the `TaskbarCreated` message).
@@ -104,6 +107,7 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 | Waiting in the tray, browser not started | 1.8 MB private memory, 11.6 MB working set, 0 browser processes |
 | Playing a 60 fps video at 480p, 480 × 270 overlay | 2.3% of the CPU (28% of one core), ~1% GPU |
 | Memory while playing (SideQuest + 8 WebView2 processes) | 998 MB working set, 697 MB private |
+| Hidden and paused, after the memory saver ran (debug build) | 0 browser processes, 2.8 MB private; back on the same video in ~3 s |
 | Focus | starting SideQuest left the active window active |
 
 ## Roadmap
@@ -114,8 +118,9 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 4. Tray app: icon, tray menu, start with Windows, starts hidden, one copy at a time ✅
 5. Release: a ready-to-run zip on GitHub Releases, built by CI from a version tag ✅
 6. Browser extensions from a folder, separate copies with `--data` ✅
-7. Game testing (Genshin Impact: display modes, hotkeys while the game has focus)
-8. Benchmark: game FPS with and without the overlay (PresentMon scripts are in `bench/`); memory reduction
+7. Memory saver while hidden, Back / YouTube home in the menu ✅
+8. Game testing (Genshin Impact: display modes, hotkeys while the game has focus)
+9. Benchmark: game FPS with and without the overlay (PresentMon scripts are in `bench/`); memory reduction
 
 ## License
 

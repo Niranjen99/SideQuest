@@ -6,6 +6,9 @@
 #include <objbase.h>
 
 #include <WebView2.h>
+
+#include "sidequest/player_snapshot.h"
+
 #include <wrl/client.h>
 
 #include <functional>
@@ -40,7 +43,14 @@ public:
 
     // Where the browser sits inside the parent window (client coordinates).
     void set_bounds(const RECT& bounds);
-    void open(const std::wstring& url);
+    // paused: pause the video once it starts (reopening after memory was freed).
+    void open(const std::wstring& url, bool paused = false);
+    // The page before this one (YouTube changes pages with history.pushState, so its own page
+    // changes count too: from a video back to the search results).
+    bool can_go_back() const;
+    void go_back();
+    // Reads where the player is (nullopt if there is no answer, e.g. no player on the page).
+    void get_snapshot(std::function<void(std::optional<PlayerSnapshot>)> done);
     // done (optional) gets a short description of what happened ("Paused", "Volume 60%"); it is
     // not called when there is no video player on the page.
     void run(PlayerCommand command, std::function<void(const std::wstring&)> done = {});
@@ -58,7 +68,8 @@ private:
     HWND parent_;
     std::wstring extensions_dir_;
     Callbacks callbacks_;
-    bool ready_ = false;  // extensions loaded and the first page requested
+    bool ready_ = false;
+    bool pause_on_load_ = false;  // open(url, paused = true): pause once the next page plays  // extensions loaded and the first page requested
     RECT bounds_{};
     std::wstring pending_url_;  // opened once the browser is ready
 

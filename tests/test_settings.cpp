@@ -34,6 +34,7 @@ TEST(Settings, FileLooksLikeThis) {
               "  },\n"
               "  \"opacity\": 100,\n"
               "  \"corners\": \"round\",\n"
+              "  \"free_memory_after_seconds\": 600,\n"
               "  \"hotkeys\": {\n"
               "    \"play_pause\": \"Ctrl+Alt+Space\",\n"
               "    \"back_10s\": \"Ctrl+Alt+Left\",\n"
@@ -71,6 +72,16 @@ TEST(Settings, OpacityIsClamped) {
     EXPECT_EQ(settings_from_json(R"({"opacity": 5})").opacity, kMinOpacity);
     EXPECT_EQ(settings_from_json(R"({"opacity": 250})").opacity, 100);
     EXPECT_EQ(settings_from_json(R"({"opacity": 60})").opacity, 60);
+}
+
+TEST(Settings, FreeMemoryDelayIsClamped) {
+    EXPECT_EQ(settings_from_json(R"({"free_memory_after_seconds": -5})").free_memory_after_s, 0);
+    EXPECT_EQ(settings_from_json(R"({"free_memory_after_seconds": 500000})").free_memory_after_s,
+              kMaxFreeMemoryAfterS);
+    EXPECT_EQ(settings_from_json(R"({"free_memory_after_seconds": "soon"})").free_memory_after_s,
+              kDefaultFreeMemoryAfterS);
+    EXPECT_EQ(settings_from_json(R"({"free_memory_after_seconds": 30})").free_memory_after_s, 30);
+    EXPECT_EQ(settings_from_json(R"({})").free_memory_after_s, kDefaultFreeMemoryAfterS);
 }
 
 TEST(Settings, EmptyHotkeyMeansNone) {
