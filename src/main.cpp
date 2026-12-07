@@ -1,7 +1,7 @@
 #include "sidequest/win/overlay_window.h"
 #include "sidequest/win/settings_file.h"
 #include "sidequest/win/single_instance.h"
-#include "sidequest/youtube_link.h"
+#include "sidequest/command_line.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -10,33 +10,18 @@
 
 #include <exception>
 #include <string>
+#include <vector>
 
 namespace {
 
-// %LOCALAPPDATA%\SideQuest\WebView2: the browser profile (YouTube sign-in, cache). WebView2
-// creates the folders itself.
-std::wstring profile_folder() {
-    PWSTR local = nullptr;
-    std::wstring path;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        path = std::wstring(local) + L"\\SideQuest\\WebView2";
-    }
-    CoTaskMemFree(local);
-    return path;
-}
-
-// sidequest.exe <YouTube link>: opens that video. Anything else opens YouTube's home page.
-std::wstring start_url_from_command_line() {
+// The arguments after the program name.
+std::vector<std::wstring> arguments() {
     int argc = 0;
     PWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    std::wstring url;
-    if (argv && argc >= 2) {
-        if (const auto link = sidequest::parse_youtube_link(argv[1])) {
-            url = sidequest::watch_url(*link);
-        }
-    }
+    std::vector<std::wstring> args;
+    for (int i = 1; argv && i < argc; ++i) args.emplace_back(argv[i]);
     LocalFree(argv);
-    return url;
+    return args;
 }
 
 }  // namespace
@@ -47,8 +32,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, L"Could not initialise COM.", L"SideQuest", MB_OK | MB_ICONERROR);
         return 1;
     }
-    const std::wstring url = start_url_from_command_line();
-    sidequest::win::SingleInstance single;
+    const sidequest::CommandLine command = sidequest::parse_command_line(arguments());
+    const std::wstring& url = command.url;
+    const std::wstring data_dir = command.data_dir.empty() ? sidequest::win::default_data_folder() : command.data_dir;
+    sidequest::win::SingleInstance single(data_dir);
     if (!single.first()) {
         // Already running: pass the link on (or just show it) and leave.
         single.hand_over(url);
@@ -58,8 +45,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int exit_code = 1;
     try {
         // Without a link SideQuest starts in the tray; with one, it shows and plays it at once.
-        sidequest::win::OverlayWindow overlay(instance, profile_folder(), url, sidequest::win::settings_path(),
-                                              /*start_hidden=*/url.empty());
+        sidequest::win::OverlayWindow overlay(instance, data_dir, url, /*start_hidden=*/url.empty());
+        single.mark(overlay.hwnd());
 
         MSG msg{};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

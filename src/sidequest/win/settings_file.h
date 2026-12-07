@@ -6,8 +6,9 @@
 
 namespace sidequest::win {
 
-// %LOCALAPPDATA%\SideQuest\settings.json (empty if Windows can't say where that is).
-std::wstring settings_path();
+// %LOCALAPPDATA%\SideQuest: settings.json, the browser profile (WebView2\) and Extensions\.
+// Empty if Windows can't say where that is.
+std::wstring default_data_folder();
 
 // A missing or unreadable file gives the defaults.
 Settings load_settings(const std::wstring& path);

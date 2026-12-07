@@ -25,8 +25,9 @@ public:
     // Creates the window and the tray icon. start_url may be empty (YouTube's home page).
     // start_hidden: only the tray icon shows, and the browser isn't started until the overlay is
     // first shown (it uses hundreds of MB). Throws std::runtime_error if Windows refuses.
-    OverlayWindow(HINSTANCE instance, const std::wstring& profile_dir, const std::wstring& start_url,
-                  const std::wstring& settings_path, bool start_hidden);
+    // data_dir holds settings.json, the browser profile (WebView2\) and Extensions\.
+    OverlayWindow(HINSTANCE instance, const std::wstring& data_dir, const std::wstring& start_url,
+                  bool start_hidden);
     ~OverlayWindow();
 
     OverlayWindow(const OverlayWindow&) = delete;
@@ -79,6 +80,7 @@ private:
     Settings settings_;
 
     std::wstring profile_dir_;
+    std::wstring extensions_dir_;
     std::wstring pending_url_;  // opened when the browser starts
     std::unique_ptr<WebPlayer> player_;  // nullptr until the overlay is first shown
     std::unique_ptr<TrayIcon> tray_;

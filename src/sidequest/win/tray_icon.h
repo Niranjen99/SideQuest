@@ -35,6 +35,7 @@ public:
     static constexpr UINT kClickThrough = 3;
     static constexpr UINT kSettings = 4;
     static constexpr UINT kAutostart = 5;
+    static constexpr UINT kExtensions = 7;
     static constexpr UINT kExit = 6;
 
 private:

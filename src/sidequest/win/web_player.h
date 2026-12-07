@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace sidequest::win {
 
@@ -24,10 +25,14 @@ public:
         std::function<void(const std::wstring&)> error;          // something went wrong
         std::function<void()> keyboard_wanted;                    // a text field in the page was pressed
         std::function<void()> hovered;                            // the mouse moved over the page
+        // Once at start, when the Extensions folder held any: the names loaded, the folders that failed.
+        std::function<void(const std::vector<std::wstring>&, const std::vector<std::wstring>&)> extensions_loaded;
     };
 
     // profile_dir: where WebView2 keeps cookies (the YouTube sign-in), cache and settings.
-    WebPlayer(HWND parent, const std::wstring& profile_dir, Callbacks callbacks);
+    // extensions_dir: unpacked browser extensions, one per subfolder (see extensions.h).
+    WebPlayer(HWND parent, const std::wstring& profile_dir, const std::wstring& extensions_dir,
+              Callbacks callbacks);
     ~WebPlayer();
 
     WebPlayer(const WebPlayer&) = delete;
@@ -47,9 +52,13 @@ private:
     HRESULT on_environment(HRESULT result, ICoreWebView2Environment* environment);
     HRESULT on_controller(HRESULT result, ICoreWebView2Controller* controller);
     void report(const std::wstring& what, HRESULT hr);
+    void sync_extensions();
+    void navigate_first_page();
 
     HWND parent_;
+    std::wstring extensions_dir_;
     Callbacks callbacks_;
+    bool ready_ = false;  // extensions loaded and the first page requested
     RECT bounds_{};
     std::wstring pending_url_;  // opened once the browser is ready
 

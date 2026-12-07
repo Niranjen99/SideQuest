@@ -51,6 +51,7 @@ UINT TrayIcon::show_menu(const MenuState& state) {
     AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu.get(), MF_STRING | tick(state.click_through), kClickThrough, L"Click-through");
     AppendMenuW(menu.get(), MF_STRING, kSettings, L"Settings…");
+    AppendMenuW(menu.get(), MF_STRING, kExtensions, L"Open extensions folder");
     AppendMenuW(menu.get(), MF_STRING | tick(state.autostart), kAutostart, L"Start with Windows");
     AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu.get(), MF_STRING, kExit, L"Exit SideQuest");

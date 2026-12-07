@@ -33,7 +33,8 @@ jobs:
           New-Item -ItemType Directory $name | Out-Null
           Copy-Item build/release/sidequest.exe, LICENSE, README.md, THIRD_PARTY.md $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
-          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          # One line ending in LF (not Windows' CRLF), so `sha256sum -c` can check it too.
+          [IO.File]::WriteAllText("$PWD/$name.zip.sha256", (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip`n")
           "ZIP=$name.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Publish

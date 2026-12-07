@@ -2,7 +2,7 @@
 
 A small floating YouTube player for Windows that stays on top of your game, so you can watch videos while you play.
 
-> Phases 1 to 5 (window, YouTube player, hotkeys and looks, tray app, release) are done; game testing and FPS benchmarks come next.
+> Phases 1 to 6 (window, YouTube player, hotkeys and looks, tray app, release, browser extensions) are done; game testing and FPS benchmarks come next.
 > SideQuest is not affiliated with YouTube or Google.
 
 ## Download
@@ -42,7 +42,7 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 
 ## Using it
 
-- **Tray icon:** left-click shows or hides the player. Right-click: Show/Hide, Play link from clipboard, Click-through, Settings…, **Start with Windows**, Exit. Starting SideQuest again (for example with a link) passes the link to the copy that is already running.
+- **Tray icon:** left-click shows or hides the player. Right-click: Show/Hide, Play link from clipboard, Click-through, Settings…, Open extensions folder, **Start with Windows**, Exit. Starting SideQuest again (for example with a link) passes the link to the copy that is already running.
 
 - **Move:** point at the overlay and a bar slides in over the top of the video; drag it.
 - **Resize:** while the mouse is over the overlay a thin frame appears around the video; drag it at any edge or corner. The video stays 16:9. The place and size are remembered.
@@ -66,6 +66,8 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 - **Looks:** right-click → **Settings…** has an opacity slider (20–100%, changes live; arrow keys and the mouse wheel work too). Right-click → **Corners**: round, small round or square. Colours follow Windows' light or dark mode.
 - **Click-through:** the mouse goes straight to the game, and the overlay turns a little more see-through. Turn it off with its hotkey.
 - **Settings file:** `%LOCALAPPDATA%\SideQuest\settings.json`.
+- **Browser extensions:** put an unpacked Chromium extension (a folder with a `manifest.json`) into `%LOCALAPPDATA%\SideQuest\Extensions\` (tray → **Open extensions folder**) and restart SideQuest. For example uBlock Origin Lite: download the `edge.zip` from its [releases](https://github.com/uBlockOrigin/uBOL-home/releases) and unzip it into a subfolder. Delete the folder to remove it. No extension is included with SideQuest. Note that blocking YouTube's ads is against YouTube's Terms of Service.
+- **A separate copy:** `sidequest.exe --data "D:\SomeFolder"` keeps settings, sign-in and extensions in that folder instead, and can run next to the normal copy (for example one signed in, one not).
 - **Exit:** right-click the bar or the tray icon and choose **Exit SideQuest**.
 
 ## Engineering decisions
@@ -79,7 +81,8 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 - **The video fills the overlay with a stylesheet, not the Fullscreen API.** In WebView2 158, `requestFullscreen()` kept failing with "not granted", even after real input sent through the DevTools protocol. A script injected at page start adds a stylesheet that pins YouTube's player to the whole page on `/watch` pages. YouTube's security policy blocks `<style>` tags from other scripts, but a constructed stylesheet (`new CSSStyleSheet()` + `document.adoptedStyleSheets`) is allowed. YouTube changes videos without reloading the page, so the sheet is switched on its `yt-navigate-finish` event.
 - **Just the video, with a frame only on hover.** The browser window takes all mouse input over the video, so resizing needs a strip the overlay itself owns. Instead of a permanent black frame, the window grows outward by 6 px on every side while the mouse is over it, and the video is moved inward by the same amount: on screen the video doesn't move or change size, so nothing jumps and the page doesn't re-layout. The saved size is the video's, without the frame.
 - **Lives in the tray; the browser starts on first use.** With "Start with Windows" SideQuest mostly waits in the tray, so the WebView2 browser (about 700 MB with YouTube loaded) is only created the first time the player is shown. Measured: 1.8 MB private memory and no browser processes while waiting in the tray. After that, Hide keeps the browser alive so sound continues.
-- **One copy per exe.** A named mutex (its name contains the exe's path, so a development build can run next to the installed one) detects a second start. The second copy finds the first one's window, sends it the link with `WM_COPYDATA` and exits (measured: 34 ms).
+- **One copy per exe and data folder.** A named mutex (its name contains the exe's path and the `--data` folder, so a development build or a separate copy can run next to the normal one) detects a second start. The second copy finds the first one's window, which carries a hash of that key as a window property (`SetPropW`), sends it the link with `WM_COPYDATA` and exits (measured: 34 ms).
+- **Browser extensions, loaded before the first page.** WebView2 can load unpacked extensions (`AreBrowserExtensionsEnabled`, `ICoreWebView2Profile7::AddBrowserExtension`); the first page is opened only once they are in, so a blocker already works on it. WebView2 remembers extensions in the profile but can't say which folder each came from, so SideQuest keeps a small record (`installed.txt`, id and folder) and a pure, unit-tested `plan_extensions()` decides what to add, keep and remove. Two bugs the live tests found shaped it: adding an installed extension again reloads it, so it wasn't ready for the first page (ads came back after a restart); and WebView2 has two built-in extensions, which a naive "remove what isn't in the folder" deleted. Now installed ones are kept, and only extensions SideQuest added are ever removed. Measured on a fresh signed-out profile with uBlock Origin Lite: YouTube planned 0 ads per video (1–2 without it).
 - **Start with Windows without admin rights:** a value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The tray icon comes back by itself when Explorer restarts (the `TaskbarCreated` message).
 - **The bar is a separate window.** The browser is a child window that covers the overlay and takes every mouse event over the video, so nothing the overlay paints can appear on top of it. The bar is an *owned* popup window (always above its owner, topmost with it, never activated). A page script reports mouse movement (`pointermove`, at most every 250 ms), and a 200 ms cursor check runs only while the bar is showing, to hide it again. Dragging the bar releases its mouse capture and sends the overlay `WM_NCLBUTTONDOWN`/`HTCAPTION`, so Windows runs its normal move loop for the overlay.
 - **Global hotkeys with `RegisterHotKey`, not a keyboard hook.** Windows delivers `WM_HOTKEY` whichever window is active, with no code running inside the game and nothing an anti-cheat would object to. Toggles use `MOD_NOREPEAT`; seek and volume repeat while held. When Windows refuses a combination (another app owns it), the Hotkeys window says so, and menu items that could lock you out (Hide, Click-through) are greyed out.
@@ -96,7 +99,7 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 
 | What | Result |
 | --- | --- |
-| Exe size | 636 KB (WebView2 loader, JSON library and icon included, C++ runtime linked in) |
+| Exe size | 685 KB (WebView2 loader, JSON library and icon included, C++ runtime linked in) |
 | Window only, idle (phase 1) | 0 ms CPU over 30 s, 1.2 MB private memory |
 | Waiting in the tray, browser not started | 1.8 MB private memory, 11.6 MB working set, 0 browser processes |
 | Playing a 60 fps video at 480p, 480 × 270 overlay | 2.3% of the CPU (28% of one core), ~1% GPU |
@@ -110,8 +113,9 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 3. Global hotkeys (adjustable), click-through mode, opacity, rounded corners, hover bar, light/dark theme, saved settings ✅
 4. Tray app: icon, tray menu, start with Windows, starts hidden, one copy at a time ✅
 5. Release: a ready-to-run zip on GitHub Releases, built by CI from a version tag ✅
-6. Game testing (Genshin Impact: display modes, hotkeys while the game has focus)
-7. Benchmark: game FPS with and without the overlay (PresentMon scripts are in `bench/`); memory reduction
+6. Browser extensions from a folder, separate copies with `--data` ✅
+7. Game testing (Genshin Impact: display modes, hotkeys while the game has focus)
+8. Benchmark: game FPS with and without the overlay (PresentMon scripts are in `bench/`); memory reduction
 
 ## License
 

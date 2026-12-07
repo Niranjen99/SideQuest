@@ -7,6 +7,7 @@
 #include "sidequest/youtube_link.h"
 
 #include <dwmapi.h>
+#include <shellapi.h>  // ShellExecuteW
 #include <windowsx.h>  // GET_X_LPARAM, GET_Y_LPARAM
 
 #include <algorithm>
@@ -142,11 +143,13 @@ void CALLBACK on_foreground_changed(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG,
 
 }  // namespace
 
-OverlayWindow::OverlayWindow(HINSTANCE instance, const std::wstring& profile_dir,
-                             const std::wstring& start_url, const std::wstring& settings_path,
+OverlayWindow::OverlayWindow(HINSTANCE instance, const std::wstring& data_dir, const std::wstring& start_url,
                              bool start_hidden)
-    : instance_(instance), settings_path_(settings_path), profile_dir_(profile_dir), pending_url_(start_url),
-      hidden_(start_hidden) {
+    : instance_(instance), settings_path_(data_dir + L"\\settings.json"), profile_dir_(data_dir + L"\\WebView2"),
+      extensions_dir_(data_dir + L"\\Extensions"), pending_url_(start_url), hidden_(start_hidden) {
+    // Made up front so "Open extensions folder" always has somewhere to open.
+    CreateDirectoryW(data_dir.c_str(), nullptr);
+    CreateDirectoryW(extensions_dir_.c_str(), nullptr);
     settings_ = load_settings(settings_path_);
     follow_system_theme_for_menus();
     register_class(instance, &OverlayWindow::window_proc);
@@ -747,7 +750,14 @@ void OverlayWindow::ensure_player() {
     };
     callbacks.keyboard_wanted = [this] { set_typing(true); };
     callbacks.hovered = [this] { show_bar(); };
-    player_ = std::make_unique<WebPlayer>(hwnd_, profile_dir_, std::move(callbacks));
+    callbacks.extensions_loaded = [this](const std::vector<std::wstring>& names,
+                                         const std::vector<std::wstring>& failed) {
+        std::wstring text = failed.empty() ? L"Extensions: " : L"Some extensions failed. Loaded: ";
+        for (size_t i = 0; i < names.size(); ++i) text += (i ? L", " : L"") + names[i];
+        if (names.empty()) text += L"none";
+        show_status(text);
+    };
+    player_ = std::make_unique<WebPlayer>(hwnd_, profile_dir_, extensions_dir_, std::move(callbacks));
     if (!pending_url_.empty()) {
         player_->open(pending_url_);
         pending_url_.clear();
@@ -765,6 +775,9 @@ void OverlayWindow::show_tray_menu() {
         case TrayIcon::kPlayClipboard: play_clipboard_link(); break;
         case TrayIcon::kClickThrough: set_click_through(!click_through_); break;
         case TrayIcon::kSettings: open_settings_window(); break;
+        case TrayIcon::kExtensions:
+            ShellExecuteW(nullptr, L"open", extensions_dir_.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
         case TrayIcon::kAutostart:
             if (!set_autostart(kAutostartName, own_command_line(), !state.autostart)) {
                 MessageBoxW(nullptr, L"Windows didn't let SideQuest change the startup setting.", L"SideQuest",

@@ -9,11 +9,11 @@
 
 namespace sidequest::win {
 
-std::wstring settings_path() {
+std::wstring default_data_folder() {
     PWSTR local = nullptr;
     std::wstring path;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        path = std::wstring(local) + L"\\SideQuest\\settings.json";
+        path = std::wstring(local) + L"\\SideQuest";
     }
     CoTaskMemFree(local);
     return path;

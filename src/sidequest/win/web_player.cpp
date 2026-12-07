@@ -3,6 +3,12 @@
 #include <WebView2EnvironmentOptions.h>
 #include <wrl.h>
 
+#include "sidequest/win/extensions.h"
+
+#include <algorithm>
+#include <memory>
+#include <vector>
+
 #include <cstdio>
 
 using Microsoft::WRL::Callback;
@@ -133,11 +139,18 @@ std::wstring take_string(LPWSTR s) {
 
 }  // namespace
 
-WebPlayer::WebPlayer(HWND parent, const std::wstring& profile_dir, Callbacks callbacks)
-    : parent_(parent), callbacks_(std::move(callbacks)) {
+WebPlayer::WebPlayer(HWND parent, const std::wstring& profile_dir, const std::wstring& extensions_dir,
+                     Callbacks callbacks)
+    : parent_(parent), extensions_dir_(extensions_dir), callbacks_(std::move(callbacks)) {
     // Same switch CastDesk needs: let videos start without a click inside the page.
     auto options = Make<CoreWebView2EnvironmentOptions>();
     options->put_AdditionalBrowserArguments(L"--autoplay-policy=no-user-gesture-required");
+    // Browser extensions (for example uBlock Origin Lite) from the Extensions folder. Off unless
+    // there is one, so a plain install runs exactly as before.
+    if (!extension_folders(extensions_dir_).empty() ||
+        !read_extension_record(extensions_dir_ + L"\\installed.txt").empty()) {  // one left to remove
+        options->put_AreBrowserExtensionsEnabled(TRUE);
+    }
 
     // Asynchronous: the lambda runs later, from our message loop, once the browser has started.
     // Capturing "this" is safe because the callbacks only run while the message loop runs, and the
@@ -235,9 +248,119 @@ HRESULT WebPlayer::on_controller(HRESULT result, ICoreWebView2Controller* contro
             .Get(),
         nullptr);
 
+    // The first page loads only after the extensions are in, so an ad blocker already works on it.
+    sync_extensions();
+    return S_OK;
+}
+
+void WebPlayer::navigate_first_page() {
+    ready_ = true;
     view_->Navigate(pending_url_.empty() ? L"https://www.youtube.com/" : pending_url_.c_str());
     pending_url_.clear();
-    return S_OK;
+}
+
+// WebView2 remembers installed extensions in the profile. So on every start: add the folders that
+// aren't installed yet, keep the ones that are (adding again reloads an extension, and then it isn't
+// ready for the first page), and remove the ones SideQuest added whose folder is gone. The plan
+// itself is plan_extensions() (unit-tested). Asynchronous; ends in navigate_first_page().
+void WebPlayer::sync_extensions() {
+    using Microsoft::WRL::ComPtr;
+    const std::vector<std::wstring> folders = extension_folders(extensions_dir_);
+    const std::wstring record_path = extensions_dir_ + L"\\installed.txt";
+    const std::vector<AddedExtension> record = read_extension_record(record_path);
+    ComPtr<ICoreWebView2_13> view13;
+    ComPtr<ICoreWebView2Profile> profile;
+    ComPtr<ICoreWebView2Profile7> profile7;
+    // Nothing in the folder and nothing added before: no extension work at all.
+    if ((folders.empty() && record.empty()) || FAILED(view_.As(&view13)) || FAILED(view13->get_Profile(&profile)) ||
+        FAILED(profile.As(&profile7))) {
+        navigate_first_page();
+        return;
+    }
+
+    // Shared by the callbacks below; the last one to finish uses it.
+    struct Sync {
+        std::vector<AddedExtension> record;  // what installed.txt will say afterwards
+        std::vector<std::wstring> names;     // loaded, for the status line
+        std::vector<std::wstring> failed;
+        size_t remaining = 0;
+    };
+    auto sync = std::make_shared<Sync>();
+
+    auto finish = [this, sync, record_path] {
+        write_extension_record(record_path, sync->record);
+        if (callbacks_.extensions_loaded && (!sync->names.empty() || !sync->failed.empty())) {
+            callbacks_.extensions_loaded(sync->names, sync->failed);
+        }
+        navigate_first_page();
+    };
+
+    profile7->GetBrowserExtensions(
+        Callback<ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler>(
+            [profile7, folders, record, sync, finish](HRESULT, ICoreWebView2BrowserExtensionList* list) {
+                // What the profile has now: id -> extension.
+                std::vector<std::wstring> installed_ids;
+                std::vector<ComPtr<ICoreWebView2BrowserExtension>> installed;
+                UINT count = 0;
+                if (list) list->get_Count(&count);
+                for (UINT i = 0; i < count; ++i) {
+                    ComPtr<ICoreWebView2BrowserExtension> extension;
+                    LPWSTR id = nullptr;
+                    if (SUCCEEDED(list->GetValueAtIndex(i, &extension)) && SUCCEEDED(extension->get_Id(&id))) {
+                        installed_ids.push_back(take_string(id));
+                        installed.push_back(extension);
+                    }
+                }
+
+                const ExtensionPlan plan = plan_extensions(folders, record, installed_ids);
+                for (size_t i = 0; i < installed_ids.size(); ++i) {
+                    const auto& id = installed_ids[i];
+                    if (std::find(plan.remove.begin(), plan.remove.end(), id) != plan.remove.end()) {
+                        installed[i]->Remove(Callback<ICoreWebView2BrowserExtensionRemoveCompletedHandler>(
+                                                 [](HRESULT) { return S_OK; })
+                                                 .Get());
+                    }
+                    const auto kept = std::find_if(plan.keep.begin(), plan.keep.end(),
+                                                   [&](const AddedExtension& e) { return e.id == id; });
+                    if (kept != plan.keep.end()) {
+                        LPWSTR name = nullptr;
+                        installed[i]->get_Name(&name);
+                        sync->names.push_back(take_string(name));
+                        sync->record.push_back(*kept);
+                    }
+                }
+
+                sync->remaining = plan.add.size();
+                if (plan.add.empty()) {
+                    finish();
+                    return S_OK;
+                }
+                for (const std::wstring& folder : plan.add) {
+                    const HRESULT started = profile7->AddBrowserExtension(
+                        folder.c_str(),
+                        Callback<ICoreWebView2ProfileAddBrowserExtensionCompletedHandler>(
+                            [sync, finish, folder](HRESULT hr, ICoreWebView2BrowserExtension* extension) {
+                                LPWSTR id = nullptr;
+                                LPWSTR name = nullptr;
+                                if (SUCCEEDED(hr) && extension && SUCCEEDED(extension->get_Id(&id))) {
+                                    sync->record.push_back({take_string(id), folder});
+                                    extension->get_Name(&name);
+                                    sync->names.push_back(take_string(name));
+                                } else {
+                                    sync->failed.push_back(folder);
+                                }
+                                if (--sync->remaining == 0) finish();
+                                return S_OK;
+                            })
+                            .Get());
+                    if (FAILED(started)) {
+                        sync->failed.push_back(folder);
+                        if (--sync->remaining == 0) finish();
+                    }
+                }
+                return S_OK;
+            })
+            .Get());
 }
 
 void WebPlayer::set_bounds(const RECT& bounds) {
@@ -248,7 +371,7 @@ void WebPlayer::set_bounds(const RECT& bounds) {
 }
 
 void WebPlayer::open(const std::wstring& url) {
-    if (view_) {
+    if (ready_) {
         view_->Navigate(url.c_str());
     } else {
         pending_url_ = url;

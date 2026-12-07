@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(SideQuest VERSION 0.1.0 LANGUAGES CXX)
+project(SideQuest VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "SideQuest is a Windows application and is built with MSVC.")
@@ -53,6 +53,8 @@ include(cmake/nlohmann_json.cmake)
 add_library(sidequest_core
   src/sidequest/geometry.cpp
   src/sidequest/youtube_link.cpp
+  src/sidequest/command_line.cpp
+  src/sidequest/win/extensions.cpp
   src/sidequest/hotkey.cpp
   src/sidequest/settings.cpp
   src/sidequest/win/theme.cpp
