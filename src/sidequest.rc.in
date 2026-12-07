@@ -15,7 +15,7 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "SideQuest floating YouTube player"
+            VALUE "FileDescription", "SideQuest"  // the name Task Manager shows
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "ProductName", "SideQuest"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
