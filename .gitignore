@@ -1,0 +1,14 @@
+build/
+out/
+.vs/
+*.user
+CMakeUserPresets.json
+
+# Personal, not part of the repo
+CLAUDE.md
+notes/
+
+# Benchmark tool and raw captures (the summary goes in the README)
+bench/*.exe
+bench/results/
+__pycache__/
