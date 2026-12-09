@@ -65,11 +65,11 @@ const char* action_id(Action action) {
     return "";
 }
 
-const wchar_t* action_label(Action action) {
+std::wstring action_label(Action action, int rewind_seconds, int forward_seconds) {
     switch (action) {
         case Action::TogglePlay: return L"Play / pause";
-        case Action::SeekBack: return L"Rewind 10 s";
-        case Action::SeekForward: return L"Forward 10 s";
+        case Action::SeekBack: return L"Rewind " + std::to_wstring(rewind_seconds) + L" s";
+        case Action::SeekForward: return L"Forward " + std::to_wstring(forward_seconds) + L" s";
         case Action::VolumeUp: return L"Volume up";
         case Action::VolumeDown: return L"Volume down";
         case Action::ToggleMute: return L"Mute / unmute";
@@ -119,6 +119,13 @@ Settings settings_from_json(std::string_view text) {
         settings.free_memory_after_s = std::clamp(*seconds, 0, kMaxFreeMemoryAfterS);
     }
 
+    if (const auto seconds = get_int(root, "rewind_seconds")) {
+        settings.rewind_seconds = std::clamp(*seconds, kMinSeekSeconds, kMaxSeekSeconds);
+    }
+    if (const auto seconds = get_int(root, "forward_seconds")) {
+        settings.forward_seconds = std::clamp(*seconds, kMinSeekSeconds, kMaxSeekSeconds);
+    }
+
     if (const auto it = root.find("corners"); it != root.end() && it->is_string()) {
         const auto& value = it->get_ref<const std::string&>();
         for (Corners c : {Corners::Round, Corners::Small, Corners::Square}) {
@@ -149,6 +156,8 @@ std::string settings_to_json(const Settings& settings) {
     root["opacity"] = settings.opacity;
     root["corners"] = corners_id(settings.corners);
     root["free_memory_after_seconds"] = settings.free_memory_after_s;
+    root["rewind_seconds"] = settings.rewind_seconds;
+    root["forward_seconds"] = settings.forward_seconds;
     nlohmann::ordered_json hotkeys = nlohmann::ordered_json::object();
     for (int i = 0; i < kActionCount; ++i) {
         hotkeys[action_id(static_cast<Action>(i))] = format_hotkey(settings.hotkeys[i]);

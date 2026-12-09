@@ -18,6 +18,7 @@ constexpr wchar_t kSliderClassName[] = L"SideQuest.Slider";
 constexpr int kResetId = 100;
 constexpr int kCloseId = 101;
 constexpr int kMemoryId = 102;
+constexpr int kSeekId = 103;  // and 104: the Rewind and Forward step boxes
 
 // Layout in pixels at 100% scaling. Two columns, each "label | box"; the General row has opacity on
 // the left and free memory on the right, the hotkeys fill both columns.
@@ -47,8 +48,10 @@ constexpr Action kLeftColumn[] = {Action::TogglePlay, Action::SeekBack, Action::
 constexpr Action kRightColumn[] = {Action::PageBack, Action::YouTubeHome, Action::ToggleVisible,
                                    Action::OpacityUp, Action::OpacityDown, Action::ToggleClickThrough,
                                    Action::ToggleSettings};
-constexpr int kRows = std::size(kRightColumn) > std::size(kLeftColumn) ? static_cast<int>(std::size(kRightColumn))
-                                                                       : static_cast<int>(std::size(kLeftColumn));
+// Under the player hotkeys, two more rows in the left column: the Rewind and Forward steps.
+constexpr int kSeekRow = static_cast<int>(std::size(kLeftColumn));
+constexpr int kRows = std::size(kRightColumn) > std::size(kLeftColumn) + 2 ? static_cast<int>(std::size(kRightColumn))
+                                                                           : kSeekRow + 2;
 static_assert(std::size(kLeftColumn) + std::size(kRightColumn) == kActionCount, "every action has a place");
 constexpr int kButtonsTop = kRowsTop + kRows * kRowHeight + kStatusHeight + 8;
 constexpr int kClientHeight = kButtonsTop + kButtonHeight + kMargin;
@@ -127,9 +130,10 @@ void register_classes(HINSTANCE instance, WNDPROC window_proc, WNDPROC box_proc,
 }  // namespace
 
 SettingsWindow::SettingsWindow(HINSTANCE instance, HWND owner, const Hotkeys& current, int opacity,
-                               int free_memory_after_s, Callbacks callbacks)
+                               int free_memory_after_s, int rewind_seconds, int forward_seconds,
+                               Callbacks callbacks)
     : owner_(owner), hotkeys_(current), callbacks_(std::move(callbacks)), opacity_(opacity),
-      free_memory_after_s_(free_memory_after_s) {
+      free_memory_after_s_(free_memory_after_s), seek_seconds_{rewind_seconds, forward_seconds} {
     register_classes(instance, &SettingsWindow::window_proc, &SettingsWindow::box_proc,
                      &SettingsWindow::slider_proc);
 
@@ -203,6 +207,13 @@ void SettingsWindow::create_children() {
                                    0, 0, 10, 10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMemoryId)),
                                    instance, nullptr);
     SendMessageW(memory_edit_, EM_SETLIMITTEXT, 5, 0);  // up to 99999; the setting caps at a day
+    for (int i = 0; i < 2; ++i) {
+        seek_edits_[i] = CreateWindowExW(0, L"EDIT", std::to_wstring(seek_seconds_[i]).c_str(),
+                                         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL,
+                                         0, 0, 10, 10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSeekId + i)),
+                                         instance, nullptr);
+        SendMessageW(seek_edits_[i], EM_SETLIMITTEXT, 3, 0);  // up to 999; the setting caps at 600
+    }
     reset_button_ = CreateWindowExW(0, L"BUTTON", L"Reset hotkeys", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                     0, 0, 10, 10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kResetId)), instance, nullptr);
     close_button_ = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 10,
@@ -216,6 +227,12 @@ void SettingsWindow::layout() {
     SetWindowPos(memory_edit_, nullptr, scaled(box_left(1)), scaled(kGeneralTop), scaled(kMemoryEditWidth),
                  scaled(24), SWP_NOZORDER | SWP_NOACTIVATE);
     SendMessageW(memory_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    for (int i = 0; i < 2; ++i) {
+        SetWindowPos(seek_edits_[i], nullptr, scaled(box_left(0)),
+                     scaled(kRowsTop + (kSeekRow + i) * kRowHeight + (kRowHeight - 24) / 2), scaled(kMemoryEditWidth),
+                     scaled(24), SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(seek_edits_[i], WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    }
     for (int i = 0; i < kActionCount; ++i) {
         const POINT slot = slot_of(i);
         const int row_top = scaled(kRowsTop + slot.y * kRowHeight);
@@ -247,6 +264,7 @@ void SettingsWindow::apply_theme() {
     for (HWND box : boxes_) InvalidateRect(box, nullptr, TRUE);
     InvalidateRect(slider_, nullptr, TRUE);
     InvalidateRect(memory_edit_, nullptr, TRUE);
+    for (HWND edit : seek_edits_) InvalidateRect(edit, nullptr, TRUE);
 }
 
 void SettingsWindow::refresh() {
@@ -257,7 +275,7 @@ void SettingsWindow::refresh() {
         if (i == capturing_) {
             problem = hint_;
         } else if (const int other = conflicting_action(hotkeys_, i); other >= 0) {
-            problem = std::wstring(L"Also used for ") + action_label(static_cast<Action>(other));
+            problem = L"Also used for " + label(other);
         } else if (!hotkeys_[i].empty() && !working[i]) {
             problem = L"Windows refused it: another app may be using it";
         }
@@ -311,7 +329,7 @@ void SettingsWindow::on_key(unsigned key) {
     Hotkeys proposed = hotkeys_;
     proposed[capturing_] = hotkey;
     if (const int other = conflicting_action(proposed, capturing_); other >= 0) {
-        hint_ = std::wstring(L"Already used for ") + action_label(static_cast<Action>(other));
+        hint_ = L"Already used for " + label(other);
         refresh();
         return;
     }
@@ -374,6 +392,24 @@ LRESULT SettingsWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                     if (callbacks_.free_memory_changed) callbacks_.free_memory_changed(seconds);
                 }
                 InvalidateRect(hwnd_, nullptr, TRUE);  // the "0 = never" note
+            } else if (LOWORD(wp) == kSeekId || LOWORD(wp) == kSeekId + 1) {
+                const int i = LOWORD(wp) - kSeekId;  // 0 Rewind, 1 Forward
+                if (!seek_edits_[i]) return 0;  // the creation-time EN_CHANGE, as above
+                if (HIWORD(wp) == EN_CHANGE) {
+                    wchar_t text[16]{};
+                    GetWindowTextW(reinterpret_cast<HWND>(lp), text, 16);
+                    if (text[0] == L'\0') return 0;  // cleared to type a new number: keep the old one
+                    const int seconds =
+                        std::clamp(static_cast<int>(wcstol(text, nullptr, 10)), kMinSeekSeconds, kMaxSeekSeconds);
+                    if (seconds != seek_seconds_[i]) {
+                        seek_seconds_[i] = seconds;
+                        if (callbacks_.seek_changed) callbacks_.seek_changed(seek_seconds_[0], seek_seconds_[1]);
+                    }
+                    InvalidateRect(hwnd_, nullptr, TRUE);  // the Rewind / Forward labels show the step
+                } else if (HIWORD(wp) == EN_KILLFOCUS) {
+                    // Typed 0, 900 or nothing: show the value actually used (1, 600 or the old one).
+                    SetWindowTextW(seek_edits_[i], std::to_wstring(seek_seconds_[i]).c_str());
+                }
             }
             return 0;
 
@@ -528,14 +564,24 @@ void SettingsWindow::paint() {
     for (int i = 0; i < kActionCount; ++i) {
         const POINT slot = slot_of(i);
         RECT label = label_rect(slot.x, kRowsTop + slot.y * kRowHeight, kRowHeight);
-        DrawTextW(dc, action_label(static_cast<Action>(i)), -1, &label,
+        DrawTextW(dc, this->label(i).c_str(), -1, &label,
                   DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         if (problems_[i].empty()) continue;
         if (status.empty()) {
-            status = i == capturing_ ? problems_[i] : action_label(static_cast<Action>(i)) + std::wstring(L": ") + problems_[i];
+            status = i == capturing_ ? problems_[i] : this->label(i) + L": " + problems_[i];
         } else {
             ++more;
         }
+    }
+    // The step rows under the player hotkeys: "Rewind by [5] seconds", "Forward by [15] seconds".
+    const wchar_t* seek_names[] = {L"Rewind by", L"Forward by"};
+    for (int s = 0; s < 2; ++s) {
+        const int seek_top = kRowsTop + (kSeekRow + s) * kRowHeight;
+        RECT seek_label = label_rect(0, seek_top, kRowHeight);
+        DrawTextW(dc, seek_names[s], -1, &seek_label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        RECT seek_unit{scaled(box_left(0) + kMemoryEditWidth + 8), scaled(seek_top),
+                       scaled(column_left(0) + kColumnWidth), scaled(seek_top + kRowHeight)};
+        DrawTextW(dc, L"seconds", -1, &seek_unit, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     }
     if (more > 0) status += L" (and " + std::to_wstring(more) + L" more, outlined)";
     // The version between the two buttons at the bottom.

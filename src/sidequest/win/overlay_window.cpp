@@ -673,8 +673,8 @@ void OverlayWindow::do_action(Action action) {
     const auto report = [this](const std::wstring& what) { show_status(what); };
     switch (action) {
         case Action::TogglePlay: if (player_) player_->run(PlayerCommand::TogglePlay, report); break;
-        case Action::SeekBack: if (player_) player_->run(PlayerCommand::SeekBack, report); break;
-        case Action::SeekForward: if (player_) player_->run(PlayerCommand::SeekForward, report); break;
+        case Action::SeekBack: if (player_) player_->seek(-settings_.rewind_seconds, report); break;
+        case Action::SeekForward: if (player_) player_->seek(settings_.forward_seconds, report); break;
         case Action::VolumeUp: if (player_) player_->run(PlayerCommand::VolumeUp, report); break;
         case Action::VolumeDown: if (player_) player_->run(PlayerCommand::VolumeDown, report); break;
         case Action::ToggleMute: if (player_) player_->run(PlayerCommand::ToggleMute, report); break;
@@ -750,6 +750,11 @@ void OverlayWindow::open_settings_window() {
         SetTimer(hwnd_, kSaveTimer, kSaveDelayMs, nullptr);  // typing "600" saves once
         arm_free_timer();
     };
+    callbacks.seek_changed = [this](int rewind, int forward) {
+        settings_.rewind_seconds = rewind;
+        settings_.forward_seconds = forward;
+        SetTimer(hwnd_, kSaveTimer, kSaveDelayMs, nullptr);
+    };
     callbacks.closed = [this] {
         if (hotkeys_paused_) {
             hotkeys_paused_ = false;
@@ -758,7 +763,8 @@ void OverlayWindow::open_settings_window() {
         PostMessageW(hwnd_, kSettingsClosedMessage, 0, 0);
     };
     settings_window_ = std::make_unique<SettingsWindow>(instance_, hwnd_, settings_.hotkeys, settings_.opacity,
-                                                        settings_.free_memory_after_s, std::move(callbacks));
+                                                        settings_.free_memory_after_s, settings_.rewind_seconds, settings_.forward_seconds,
+                                                        std::move(callbacks));
 }
 
 // ---- modes ----
@@ -928,8 +934,8 @@ void OverlayWindow::show_menu(POINT screen_point) {
     AppendMenuW(menu, MF_STRING, kMenuPlayClipboard, L"Play link from clipboard");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuTogglePlay, with_hotkey(L"Play / pause", Action::TogglePlay).c_str());
-    AppendMenuW(menu, MF_STRING, kMenuBack, with_hotkey(L"Rewind 10 s", Action::SeekBack).c_str());
-    AppendMenuW(menu, MF_STRING, kMenuForward, with_hotkey(L"Forward 10 s", Action::SeekForward).c_str());
+    AppendMenuW(menu, MF_STRING, kMenuBack, with_hotkey(action_label(Action::SeekBack, settings_.rewind_seconds, settings_.forward_seconds).c_str(), Action::SeekBack).c_str());
+    AppendMenuW(menu, MF_STRING, kMenuForward, with_hotkey(action_label(Action::SeekForward, settings_.rewind_seconds, settings_.forward_seconds).c_str(), Action::SeekForward).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(corners), L"Corners");
     AppendMenuW(menu, MF_STRING, kMenuClickThrough,

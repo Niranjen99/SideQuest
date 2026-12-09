@@ -47,7 +47,7 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 - **Move:** point at the overlay and a see-through bar slides in over the top of the video; drag it.
 - **Resize:** while the mouse is over the overlay a thin frame appears around the video; drag it at any edge or corner. The video stays 16:9. The place and size are remembered.
 - **Play a video:** copy a YouTube link (watch, youtu.be, Shorts, live, with or without a start time), right-click the bar or frame and choose **Play link from clipboard**.
-- **Controls:** YouTube's own controls appear when you hover over the video, including the ⚙ menu for quality and speed. The right-click menu also has Play / pause, Rewind 10 s and Forward 10 s.
+- **Controls:** YouTube's own controls appear when you hover over the video, including the ⚙ menu for quality and speed. The right-click menu also has Play / pause, Rewind and Forward (10 seconds by default; set each one in Settings → **Rewind by** / **Forward by**, 1 to 600 seconds, e.g. 5 back and 15 ahead).
 - **Back, home, hide:** the buttons on the right of the bar. **Back** returns to the previous page (for example from a video to your search results), **Home** opens YouTube's home page, and **—** hides the player to the tray (the sound keeps playing).
 - **Typing:** click into a text field (search, comments, sign-in) and the overlay takes the keyboard. Click back into your game and it goes back to never taking focus.
 - **Sign in:** without a video open the overlay shows YouTube's home page, where you can sign in. The sign-in is kept in `%LOCALAPPDATA%\SideQuest\WebView2`.
@@ -56,7 +56,7 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
   | Action | Default |
   | --- | --- |
   | Play / pause | Ctrl+Alt+Space |
-  | Rewind / forward 10 s | Ctrl+Alt+Left / Right |
+  | Rewind / forward (10 s each, adjustable) | Ctrl+Alt+Left / Right |
   | Volume up / down | Ctrl+Alt+Up / Down |
   | Mute / unmute | Ctrl+Alt+M |
   | Opacity up / down (10% steps) | Ctrl+Alt+PageUp / PageDown |

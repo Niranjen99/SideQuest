@@ -17,7 +17,7 @@
 
 namespace sidequest::win {
 
-enum class PlayerCommand { TogglePlay, SeekBack, SeekForward, VolumeUp, VolumeDown, ToggleMute };
+enum class PlayerCommand { TogglePlay, VolumeUp, VolumeDown, ToggleMute };
 
 // YouTube in a WebView2 (the Edge engine) inside a parent window. WebView2 starts up
 // asynchronously: open() and run() can be called straight away and take effect once it is ready.
@@ -54,6 +54,8 @@ public:
     // done (optional) gets a short description of what happened ("Paused", "Volume 60%"); it is
     // not called when there is no video player on the page.
     void run(PlayerCommand command, std::function<void(const std::wstring&)> done = {});
+    // Jumps delta_seconds in the video (negative = back); done as for run().
+    void seek(int delta_seconds, std::function<void(const std::wstring&)> done = {});
     void set_visible(bool visible);
     // Gives the browser keyboard focus inside the (now active) parent window.
     void take_focus();
@@ -62,6 +64,7 @@ private:
     HRESULT on_environment(HRESULT result, ICoreWebView2Environment* environment);
     HRESULT on_controller(HRESULT result, ICoreWebView2Controller* controller);
     void report(const std::wstring& what, HRESULT hr);
+    void run_script(const std::wstring& script, std::function<void(const std::wstring&)> done);
     void sync_extensions();
     void navigate_first_page();
 

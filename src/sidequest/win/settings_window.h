@@ -25,10 +25,11 @@ public:
         // Live while the slider moves (final = false), then once more with final = true to save.
         std::function<void(int percent, bool final)> opacity_changed;
         std::function<void(int seconds)> free_memory_changed;  // 0 = never
+        std::function<void(int rewind, int forward)> seek_changed;  // Rewind / Forward steps in seconds
     };
 
     SettingsWindow(HINSTANCE instance, HWND owner, const Hotkeys& current, int opacity, int free_memory_after_s,
-                   Callbacks callbacks);
+                   int rewind_seconds, int forward_seconds, Callbacks callbacks);
     ~SettingsWindow();
 
     SettingsWindow(const SettingsWindow&) = delete;
@@ -68,6 +69,11 @@ private:
     HWND slider_ = nullptr;
     HWND memory_edit_ = nullptr;  // "free memory after" seconds
     int free_memory_after_s_ = 0;
+    std::array<HWND, 2> seek_edits_{};  // [0] Rewind, [1] Forward: their steps in seconds
+    std::array<int, 2> seek_seconds_{kDefaultSeekSeconds, kDefaultSeekSeconds};
+    std::wstring label(int action) const {
+        return action_label(static_cast<Action>(action), seek_seconds_[0], seek_seconds_[1]);
+    }
     HBRUSH control_brush_ = nullptr;  // the edit box's background
     int opacity_ = 100;
     bool dragging_ = false;

@@ -23,7 +23,8 @@ inline constexpr int kActionCount = 13;
 using Hotkeys = std::array<Hotkey, kActionCount>;
 
 const char* action_id(Action action);        // the key in settings.json, e.g. "play_pause"
-const wchar_t* action_label(Action action);  // for the user, e.g. "Play / pause"
+// For the user, e.g. "Play / pause"; the seek actions show their step ("Rewind 5 s", "Forward 15 s").
+std::wstring action_label(Action action, int rewind_seconds, int forward_seconds);
 
 Hotkeys default_hotkeys();
 
@@ -34,6 +35,10 @@ inline constexpr int kMinOpacity = 20;  // percent; lower and the overlay is too
 constexpr int kDefaultFreeMemoryAfterS = 600;
 constexpr int kMaxFreeMemoryAfterS = 86400;  // a day
 
+constexpr int kDefaultSeekSeconds = 10;
+constexpr int kMinSeekSeconds = 1;
+constexpr int kMaxSeekSeconds = 600;  // ten minutes
+
 struct Settings {
     std::optional<Rect> window;  // last position and size in screen pixels; none = default place
     int opacity = 100;           // percent, kMinOpacity..100
@@ -41,6 +46,8 @@ struct Settings {
     // Hidden and not playing for this long: the browser is closed to give its memory back, and
     // the video reopens at the same second when shown. 0 = never.
     int free_memory_after_s = kDefaultFreeMemoryAfterS;
+    int rewind_seconds = kDefaultSeekSeconds;   // how far Rewind jumps back
+    int forward_seconds = kDefaultSeekSeconds;  // how far Forward jumps ahead
     Hotkeys hotkeys = default_hotkeys();
 
     bool operator==(const Settings&) const = default;

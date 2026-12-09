@@ -35,6 +35,8 @@ TEST(Settings, FileLooksLikeThis) {
               "  \"opacity\": 100,\n"
               "  \"corners\": \"round\",\n"
               "  \"free_memory_after_seconds\": 600,\n"
+              "  \"rewind_seconds\": 10,\n"
+              "  \"forward_seconds\": 10,\n"
               "  \"hotkeys\": {\n"
               "    \"play_pause\": \"Ctrl+Alt+Space\",\n"
               "    \"back_10s\": \"Ctrl+Alt+Left\",\n"
@@ -84,6 +86,30 @@ TEST(Settings, FreeMemoryDelayIsClamped) {
               kDefaultFreeMemoryAfterS);
     EXPECT_EQ(settings_from_json(R"({"free_memory_after_seconds": 30})").free_memory_after_s, 30);
     EXPECT_EQ(settings_from_json(R"({})").free_memory_after_s, kDefaultFreeMemoryAfterS);
+}
+
+TEST(Settings, SeekStepsDefaultsAndLimits) {
+    const Settings old = settings_from_json(R"({})");  // old files keep 10 s both ways
+    EXPECT_EQ(old.rewind_seconds, kDefaultSeekSeconds);
+    EXPECT_EQ(old.forward_seconds, kDefaultSeekSeconds);
+    const Settings mixed = settings_from_json(R"({"rewind_seconds": 5, "forward_seconds": 15})");
+    EXPECT_EQ(mixed.rewind_seconds, 5);
+    EXPECT_EQ(mixed.forward_seconds, 15);
+    EXPECT_EQ(settings_from_json(R"({"rewind_seconds": 0})").rewind_seconds, kMinSeekSeconds);
+    EXPECT_EQ(settings_from_json(R"({"forward_seconds": 5000})").forward_seconds, kMaxSeekSeconds);
+    EXPECT_EQ(settings_from_json(R"({"forward_seconds": "fast"})").forward_seconds, kDefaultSeekSeconds);
+    Settings s;
+    s.rewind_seconds = 5;
+    s.forward_seconds = 30;
+    const Settings back = settings_from_json(settings_to_json(s));
+    EXPECT_EQ(back.rewind_seconds, 5);
+    EXPECT_EQ(back.forward_seconds, 30);
+}
+
+TEST(Settings, SeekLabelsShowEachStep) {
+    EXPECT_EQ(action_label(Action::SeekBack, 5, 15), L"Rewind 5 s");
+    EXPECT_EQ(action_label(Action::SeekForward, 5, 15), L"Forward 15 s");
+    EXPECT_EQ(action_label(Action::TogglePlay, 5, 15), L"Play / pause");
 }
 
 TEST(Settings, EmptyHotkeyMeansNone) {

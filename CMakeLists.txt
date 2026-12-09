@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(SideQuest VERSION 0.4.0 LANGUAGES CXX)
+project(SideQuest VERSION 0.5.0 LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "SideQuest is a Windows application and is built with MSVC.")

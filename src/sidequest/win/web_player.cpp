@@ -99,14 +99,6 @@ const wchar_t* script_for(PlayerCommand command) {
                    L" if (!p || !p.getPlayerState) return null;"
                    L" if (p.getPlayerState() === 1) { p.pauseVideo(); return 'Paused'; }"
                    L" p.playVideo(); return 'Playing'; })()";
-        case PlayerCommand::SeekBack:
-            return L"(() => { const p = document.getElementById('movie_player');"
-                   L" if (!p || !p.seekTo) return null;"
-                   L" p.seekTo(Math.max(0, p.getCurrentTime() - 10), true); return '− 10 s'; })()";
-        case PlayerCommand::SeekForward:
-            return L"(() => { const p = document.getElementById('movie_player');"
-                   L" if (!p || !p.seekTo) return null;"
-                   L" p.seekTo(p.getCurrentTime() + 10, true); return '+ 10 s'; })()";
         case PlayerCommand::ToggleMute:
             return L"(() => { const p = document.getElementById('movie_player');"
                    L" if (!p || !p.isMuted) return null;"
@@ -117,6 +109,15 @@ const wchar_t* script_for(PlayerCommand command) {
             break;
     }
     return nullptr;
+}
+
+// Jumps delta seconds (negative = back), never before the start; returns "− 10 s" / "+ 10 s".
+std::wstring seek_script(int delta) {
+    const std::wstring amount = std::to_wstring(delta < 0 ? -delta : delta);
+    return L"(() => { const p = document.getElementById('movie_player');"
+           L" if (!p || !p.seekTo) return null;"
+           L" p.seekTo(Math.max(0, p.getCurrentTime() + (" + std::to_wstring(delta) + L")), true);"
+           L" return '" + std::wstring(delta < 0 ? L"− " : L"+ ") + amount + L" s'; })()";
 }
 
 // Volume in steps of 10. Raising the volume also unmutes, as you'd expect from a volume key.
@@ -458,15 +459,21 @@ void WebPlayer::set_visible(bool visible) {
 }
 
 void WebPlayer::run(PlayerCommand command, std::function<void(const std::wstring&)> done) {
-    if (!view_) return;
-    std::wstring script;
     if (command == PlayerCommand::VolumeUp) {
-        script = volume_script(10);
+        run_script(volume_script(10), std::move(done));
     } else if (command == PlayerCommand::VolumeDown) {
-        script = volume_script(-10);
+        run_script(volume_script(-10), std::move(done));
     } else {
-        script = script_for(command);
+        run_script(script_for(command), std::move(done));
     }
+}
+
+void WebPlayer::seek(int delta_seconds, std::function<void(const std::wstring&)> done) {
+    run_script(seek_script(delta_seconds), std::move(done));
+}
+
+void WebPlayer::run_script(const std::wstring& script, std::function<void(const std::wstring&)> done) {
+    if (!view_) return;
     // The script's return value comes back as JSON text: a string arrives with its quotes
     // ("\"Paused\""), and null as "null". Strip the quotes; our strings contain no escapes.
     view_->ExecuteScript(
