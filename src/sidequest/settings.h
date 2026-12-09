@@ -16,9 +16,9 @@ namespace sidequest {
 // Things a global hotkey can do.
 enum class Action {
     TogglePlay, SeekBack, SeekForward, VolumeUp, VolumeDown, ToggleMute, OpacityUp, OpacityDown, ToggleVisible, ToggleClickThrough,
-    ToggleSettings
+    ToggleSettings, PageBack, YouTubeHome  // new actions go at the end: the hotkey IDs are index + 1
 };
-inline constexpr int kActionCount = 11;
+inline constexpr int kActionCount = 13;
 
 using Hotkeys = std::array<Hotkey, kActionCount>;
 
@@ -53,5 +53,12 @@ std::string settings_to_json(const Settings& settings);
 
 // The index of another action that already uses hotkeys[index], or -1 if none does (or it is empty).
 int conflicting_action(const Hotkeys& hotkeys, int index);
+
+// The action whose hotkey is this mouse side button (kMouseBack / kMouseForward) with exactly these
+// modifiers held, or -1. Ctrl+Mouse Back doesn't fire plain Mouse Back's action, like keys.
+int action_for_mouse_button(const Hotkeys& hotkeys, unsigned button, unsigned modifiers);
+
+// Whether any hotkey is a mouse side button (only then does the app listen to the mouse at all).
+bool uses_mouse_buttons(const Hotkeys& hotkeys);
 
 }  // namespace sidequest

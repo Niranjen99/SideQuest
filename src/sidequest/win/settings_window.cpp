@@ -6,6 +6,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <iterator>  // std::size
 #include <stdexcept>
 
 namespace sidequest::win {
@@ -18,23 +19,53 @@ constexpr int kResetId = 100;
 constexpr int kCloseId = 101;
 constexpr int kMemoryId = 102;
 
-// Layout in pixels at 100% scaling.
-constexpr int kClientWidth = 470;
+// Layout in pixels at 100% scaling. Two columns, each "label | box"; the General row has opacity on
+// the left and free memory on the right, the hotkeys fill both columns.
+constexpr int kClientWidth = 680;
 constexpr int kMargin = 18;
+constexpr int kColumnGap = 24;
+constexpr int kColumnWidth = (kClientWidth - 2 * kMargin - kColumnGap) / 2;
+constexpr int kBoxWidth = 160;
+constexpr int kBoxHeight = 28;
 constexpr int kHeadingHeight = 28;
-constexpr int kIntroHeight = 44;
-constexpr int kSectionGap = 14;
-constexpr int kOpacityTop = kMargin + kHeadingHeight;                // the opacity row
-constexpr int kMemoryTop = kOpacityTop + 46;                          // the "free memory" row
-constexpr int kHotkeysTop = kMemoryTop + 46 + kSectionGap;           // the "Hotkeys" heading
-constexpr int kMemoryEditWidth = 90;
-constexpr int kRowsTop = kHotkeysTop + kHeadingHeight + kIntroHeight;  // the first hotkey row
+constexpr int kGeneralHeight = 48;
+constexpr int kIntroHeight = 36;
+constexpr int kSectionGap = 12;
+constexpr int kRowHeight = 36;
+constexpr int kStatusHeight = 26;  // one line under the hotkeys: the current problem or hint
+constexpr int kGeneralTop = kMargin + kHeadingHeight;                    // opacity | free memory
+constexpr int kHotkeysTop = kGeneralTop + kGeneralHeight + kSectionGap;  // the "Hotkeys" heading
+constexpr int kMemoryEditWidth = 80;
+constexpr int kRowsTop = kHotkeysTop + kHeadingHeight + kIntroHeight;    // the first hotkey row
 constexpr int kOpacityStep = 5;  // arrow keys and the mouse wheel
-constexpr int kRowHeight = 46;
-constexpr int kBoxWidth = 190;
-constexpr int kBoxHeight = 30;
 constexpr int kButtonWidth = 130;
 constexpr int kButtonHeight = 30;
+
+// Which action sits where: the player on the left, page and window on the right.
+constexpr Action kLeftColumn[] = {Action::TogglePlay, Action::SeekBack, Action::SeekForward,
+                                  Action::VolumeUp, Action::VolumeDown, Action::ToggleMute};
+constexpr Action kRightColumn[] = {Action::PageBack, Action::YouTubeHome, Action::ToggleVisible,
+                                   Action::OpacityUp, Action::OpacityDown, Action::ToggleClickThrough,
+                                   Action::ToggleSettings};
+constexpr int kRows = std::size(kRightColumn) > std::size(kLeftColumn) ? static_cast<int>(std::size(kRightColumn))
+                                                                       : static_cast<int>(std::size(kLeftColumn));
+static_assert(std::size(kLeftColumn) + std::size(kRightColumn) == kActionCount, "every action has a place");
+constexpr int kButtonsTop = kRowsTop + kRows * kRowHeight + kStatusHeight + 8;
+constexpr int kClientHeight = kButtonsTop + kButtonHeight + kMargin;
+
+int column_left(int column) { return kMargin + column * (kColumnWidth + kColumnGap); }
+int box_left(int column) { return column_left(column) + kColumnWidth - kBoxWidth; }
+
+// Column and row of an action's hotkey box.
+POINT slot_of(int action) {
+    for (int r = 0; r < static_cast<int>(std::size(kLeftColumn)); ++r) {
+        if (static_cast<int>(kLeftColumn[r]) == action) return POINT{0, r};
+    }
+    for (int r = 0; r < static_cast<int>(std::size(kRightColumn)); ++r) {
+        if (static_cast<int>(kRightColumn[r]) == action) return POINT{1, r};
+    }
+    return POINT{0, 0};
+}
 
 std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }  // ASCII only
 
@@ -113,8 +144,7 @@ SettingsWindow::SettingsWindow(HINSTANCE instance, HWND owner, const Hotkeys& cu
     apply_theme();
 
     // Size: the client area we want, plus whatever the title bar and borders take at this DPI.
-    const int client_height = kRowsTop + kActionCount * kRowHeight + kMargin + kButtonHeight + kMargin;
-    RECT r{0, 0, scaled(kClientWidth), scaled(client_height)};
+    RECT r{0, 0, scaled(kClientWidth), scaled(kClientHeight)};
     AdjustWindowRectExForDpi(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi_);
     // Centred on the monitor the overlay is on.
     MONITORINFO mi{};
@@ -167,7 +197,7 @@ void SettingsWindow::create_children() {
     }
     slider_ = CreateWindowExW(0, kSliderClassName, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 10, 10, hwnd_,
                               nullptr, instance, nullptr);
-    // ES_NUMBER: digits only. (The starting text sends no EN_CHANGE.)
+    // ES_NUMBER: digits only. (Its starting text sends one EN_CHANGE during creation: see WM_COMMAND.)
     memory_edit_ = CreateWindowExW(0, L"EDIT", std::to_wstring(free_memory_after_s_).c_str(),
                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL,
                                    0, 0, 10, 10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMemoryId)),
@@ -180,19 +210,19 @@ void SettingsWindow::create_children() {
 }
 
 void SettingsWindow::layout() {
-    const int box_x = scaled(kClientWidth - kMargin - kBoxWidth);
-    // The slider is as wide as the boxes below it and sits in the same column.
-    SetWindowPos(slider_, nullptr, box_x, scaled(kOpacityTop + (kRowHeight - kBoxHeight) / 2), scaled(kBoxWidth),
-                 scaled(kBoxHeight), SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(memory_edit_, nullptr, box_x, scaled(kMemoryTop + (kRowHeight - 26) / 2), scaled(kMemoryEditWidth),
-                 scaled(26), SWP_NOZORDER | SWP_NOACTIVATE);
+    // General: the slider in the left column's box place, the seconds box in the right column's.
+    SetWindowPos(slider_, nullptr, scaled(box_left(0)), scaled(kGeneralTop + (kGeneralHeight - kBoxHeight) / 2),
+                 scaled(kBoxWidth), scaled(kBoxHeight), SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(memory_edit_, nullptr, scaled(box_left(1)), scaled(kGeneralTop), scaled(kMemoryEditWidth),
+                 scaled(24), SWP_NOZORDER | SWP_NOACTIVATE);
     SendMessageW(memory_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (int i = 0; i < kActionCount; ++i) {
-        const int row_top = scaled(kRowsTop + i * kRowHeight);
-        SetWindowPos(boxes_[i], nullptr, box_x, row_top + scaled((kRowHeight - kBoxHeight) / 2),
+        const POINT slot = slot_of(i);
+        const int row_top = scaled(kRowsTop + slot.y * kRowHeight);
+        SetWindowPos(boxes_[i], nullptr, scaled(box_left(slot.x)), row_top + scaled((kRowHeight - kBoxHeight) / 2),
                      scaled(kBoxWidth), scaled(kBoxHeight), SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    const int buttons_top = scaled(kRowsTop + kActionCount * kRowHeight + kMargin);
+    const int buttons_top = scaled(kButtonsTop);
     SetWindowPos(reset_button_, nullptr, scaled(kMargin), buttons_top, scaled(kButtonWidth),
                  scaled(kButtonHeight), SWP_NOZORDER | SWP_NOACTIVATE);
     SetWindowPos(close_button_, nullptr, scaled(kClientWidth - kMargin - kButtonWidth), buttons_top,
@@ -331,8 +361,12 @@ LRESULT SettingsWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             } else if (LOWORD(wp) == kCloseId) {
                 DestroyWindow(hwnd_);
             } else if (LOWORD(wp) == kMemoryId && HIWORD(wp) == EN_CHANGE) {
+                // The edit box sends EN_CHANGE once while it is being created, before CreateWindowExW
+                // has returned its handle into memory_edit_. Reading memory_edit_ then read nothing,
+                // so opening Settings saved 0 ("never"). Skip that one; lParam is the box itself.
+                if (!memory_edit_) return 0;
                 wchar_t text[16]{};
-                GetWindowTextW(memory_edit_, text, 16);
+                GetWindowTextW(reinterpret_cast<HWND>(lp), text, 16);
                 // ES_NUMBER allows only digits (pasting can still bring others: wcstol stops there).
                 const int seconds = std::clamp(static_cast<int>(wcstol(text, nullptr, 10)), 0, kMaxFreeMemoryAfterS);
                 if (seconds != free_memory_after_s_) {
@@ -354,6 +388,14 @@ LRESULT SettingsWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             stop_capture();
             SetFocus(hwnd_);
             return 0;
+
+        // A mouse side button while recording, with the cursor anywhere over the window.
+        // Returning TRUE without DefWindowProc also stops it turning into a "Back" app command.
+        case WM_XBUTTONDOWN:
+            if (capturing_ >= 0) on_key(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? kMouseBack : kMouseForward);
+            return TRUE;
+        case WM_XBUTTONUP:
+            return TRUE;
 
         case WM_CTLCOLORBTN:  // the area around the buttons' rounded corners
             return reinterpret_cast<LRESULT>(background_brush_);
@@ -423,6 +465,12 @@ LRESULT SettingsWindow::handle_box(int index, HWND box, UINT msg, WPARAM wp, LPA
         case WM_SYSCHAR:
             return 0;
 
+        case WM_XBUTTONDOWN:  // a mouse side button with the cursor over the box
+            if (capturing_ == index) on_key(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? kMouseBack : kMouseForward);
+            return TRUE;
+        case WM_XBUTTONUP:
+            return TRUE;
+
         case WM_ERASEBKGND:
             return 1;
 
@@ -440,55 +488,68 @@ void SettingsWindow::paint() {
     PAINTSTRUCT ps{};
     HDC dc = BeginPaint(hwnd_, &ps);
     SetBkMode(dc, TRANSPARENT);
+    const int right = scaled(kClientWidth - kMargin);
+    auto label_rect = [this](int column, int top, int height) {
+        return RECT{scaled(column_left(column)), scaled(top), scaled(box_left(column) - 8), scaled(top + height)};
+    };
 
-    const int label_right = scaled(kClientWidth - kMargin - kBoxWidth - 10);
     HGDIOBJ old_font = SelectObject(dc, heading_font_);
     SetTextColor(dc, palette_.text);
-    RECT look{scaled(kMargin), scaled(kMargin), label_right, scaled(kMargin + kHeadingHeight)};
-    DrawTextW(dc, L"General", -1, &look, DT_SINGLELINE | DT_TOP | DT_NOPREFIX);
-    RECT hotkeys{scaled(kMargin), scaled(kHotkeysTop), label_right, scaled(kHotkeysTop + kHeadingHeight)};
+    RECT general{scaled(kMargin), scaled(kMargin), right, scaled(kMargin + kHeadingHeight)};
+    DrawTextW(dc, L"General", -1, &general, DT_SINGLELINE | DT_TOP | DT_NOPREFIX);
+    RECT hotkeys{scaled(kMargin), scaled(kHotkeysTop), right, scaled(kHotkeysTop + kHeadingHeight)};
     DrawTextW(dc, L"Hotkeys", -1, &hotkeys, DT_SINGLELINE | DT_TOP | DT_NOPREFIX);
 
+    // General, left: opacity. Right: free memory, its note under the label and the seconds box.
     SelectObject(dc, font_);
     const std::wstring opacity = L"Opacity: " + std::to_wstring(opacity_) + L"%";
-    RECT opacity_label{scaled(kMargin), scaled(kOpacityTop), label_right, scaled(kOpacityTop + kRowHeight)};
+    RECT opacity_label = label_rect(0, kGeneralTop, kGeneralHeight);
     DrawTextW(dc, opacity.c_str(), -1, &opacity_label, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-
-    RECT memory_label{scaled(kMargin), scaled(kMemoryTop), label_right, scaled(kMemoryTop + 26)};
-    DrawTextW(dc, L"Free memory after", -1, &memory_label, DT_SINGLELINE | DT_BOTTOM | DT_NOPREFIX);
-    const int unit_left = scaled(kClientWidth - kMargin - kBoxWidth + kMemoryEditWidth + 8);
-    RECT unit{unit_left, scaled(kMemoryTop), scaled(kClientWidth - kMargin), scaled(kMemoryTop + kRowHeight)};
+    RECT memory_label = label_rect(1, kGeneralTop, 24);
+    DrawTextW(dc, L"Free memory after", -1, &memory_label, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    RECT unit{scaled(box_left(1) + kMemoryEditWidth + 8), scaled(kGeneralTop), right, scaled(kGeneralTop + 24)};
     DrawTextW(dc, L"seconds", -1, &unit, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(dc, small_font_);
     SetTextColor(dc, palette_.dim_text);
-    RECT memory_note{scaled(kMargin), scaled(kMemoryTop + 26), label_right, scaled(kMemoryTop + kRowHeight)};
+    RECT memory_note{scaled(column_left(1)), scaled(kGeneralTop + 26), right, scaled(kGeneralTop + kGeneralHeight)};
     DrawTextW(dc, free_memory_after_s_ == 0 ? L"Never (0)" : L"while hidden and not playing; 0 = never", -1,
-              &memory_note, DT_SINGLELINE | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
-    SetTextColor(dc, palette_.text);
+              &memory_note, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-    SelectObject(dc, small_font_);
-    SetTextColor(dc, palette_.dim_text);
-    RECT intro{scaled(kMargin), scaled(kHotkeysTop + kHeadingHeight), scaled(kClientWidth - kMargin),
-               scaled(kRowsTop)};
+    RECT intro{scaled(kMargin), scaled(kHotkeysTop + kHeadingHeight), right, scaled(kRowsTop)};
     DrawTextW(dc,
-              L"These work while your game has focus. Click a box and press the new keys. "
-              L"Backspace removes a hotkey, Esc cancels.",
+              L"These work while your game has focus. Click a box, then press keys or a mouse "
+              L"side button. Backspace removes a hotkey, Esc cancels.",
               -1, &intro, DT_WORDBREAK | DT_NOPREFIX);
 
+    SelectObject(dc, font_);
+    SetTextColor(dc, palette_.text);
+    std::wstring status;  // the hint while recording, else the first problem
+    int more = 0;
     for (int i = 0; i < kActionCount; ++i) {
-        const int row_top = scaled(kRowsTop + i * kRowHeight);
-        const bool has_problem = !problems_[i].empty();
-        SelectObject(dc, font_);
-        SetTextColor(dc, palette_.text);
-        RECT label{scaled(kMargin), row_top, label_right, row_top + scaled(has_problem ? 26 : kRowHeight)};
+        const POINT slot = slot_of(i);
+        RECT label = label_rect(slot.x, kRowsTop + slot.y * kRowHeight, kRowHeight);
         DrawTextW(dc, action_label(static_cast<Action>(i)), -1, &label,
-                  DT_SINGLELINE | (has_problem ? DT_BOTTOM : DT_VCENTER) | DT_NOPREFIX);
-        if (has_problem) {
-            SelectObject(dc, small_font_);
-            SetTextColor(dc, palette_.warning);
-            RECT note{scaled(kMargin), row_top + scaled(26), label_right, row_top + scaled(kRowHeight)};
-            DrawTextW(dc, problems_[i].c_str(), -1, &note, DT_SINGLELINE | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
+                  DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        if (problems_[i].empty()) continue;
+        if (status.empty()) {
+            status = i == capturing_ ? problems_[i] : action_label(static_cast<Action>(i)) + std::wstring(L": ") + problems_[i];
+        } else {
+            ++more;
         }
+    }
+    if (more > 0) status += L" (and " + std::to_wstring(more) + L" more, outlined)";
+    // The version between the two buttons at the bottom.
+    SelectObject(dc, small_font_);
+    SetTextColor(dc, palette_.dim_text);
+    RECT version{scaled(kMargin + kButtonWidth), scaled(kButtonsTop), scaled(kClientWidth - kMargin - kButtonWidth),
+                 scaled(kButtonsTop + kButtonHeight)};
+    DrawTextW(dc, L"SideQuest " TEXT(SIDEQUEST_VERSION), -1, &version, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    if (!status.empty()) {
+        SelectObject(dc, small_font_);
+        SetTextColor(dc, palette_.warning);
+        const int top = kRowsTop + kRows * kRowHeight;
+        RECT line{scaled(kMargin), scaled(top), right, scaled(top + kStatusHeight)};
+        DrawTextW(dc, status.c_str(), -1, &line, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
     SelectObject(dc, old_font);
     EndPaint(hwnd_, &ps);
@@ -503,7 +564,10 @@ void SettingsWindow::paint_box(int index, HWND box) {
 
     const bool active = capturing_ == index;
     HBRUSH fill = CreateSolidBrush(palette_.control);
-    HPEN pen = CreatePen(PS_SOLID, active ? scaled(2) : 1, active ? palette_.accent : palette_.dim_text);
+    // Accent while recording, warning colour when the hotkey has a problem (said under the grid).
+    const bool problem = !active && !problems_[index].empty();
+    const COLORREF outline = active ? palette_.accent : problem ? palette_.warning : palette_.dim_text;
+    HPEN pen = CreatePen(PS_SOLID, active || problem ? scaled(2) : 1, outline);
     HGDIOBJ old_brush = SelectObject(dc, fill);
     HGDIOBJ old_pen = SelectObject(dc, pen);
     const int radius = scaled(8);
@@ -618,8 +682,7 @@ void SettingsWindow::show_opacity(int percent) {
     if (dragging_ || percent == opacity_) return;  // the user's own drag wins
     opacity_ = percent;
     InvalidateRect(slider_, nullptr, FALSE);
-    RECT label{scaled(kMargin), scaled(kOpacityTop), scaled(kClientWidth - kMargin - kBoxWidth),
-               scaled(kOpacityTop + kRowHeight)};
+    RECT label{scaled(kMargin), scaled(kGeneralTop), scaled(box_left(0)), scaled(kGeneralTop + kGeneralHeight)};
     InvalidateRect(hwnd_, &label, TRUE);
 }
 
@@ -629,8 +692,7 @@ void SettingsWindow::set_opacity(int percent, bool final) {
     opacity_ = percent;
     if (changed) {
         InvalidateRect(slider_, nullptr, FALSE);
-        RECT label{scaled(kMargin), scaled(kOpacityTop), scaled(kClientWidth - kMargin - kBoxWidth),
-                   scaled(kOpacityTop + kRowHeight)};
+        RECT label{scaled(kMargin), scaled(kGeneralTop), scaled(box_left(0)), scaled(kGeneralTop + kGeneralHeight)};
         InvalidateRect(hwnd_, &label, TRUE);
     }
     if ((changed || final) && callbacks_.opacity_changed) callbacks_.opacity_changed(opacity_, final);

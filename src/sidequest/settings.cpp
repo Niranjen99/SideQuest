@@ -59,6 +59,8 @@ const char* action_id(Action action) {
         case Action::ToggleVisible: return "show_hide";
         case Action::ToggleClickThrough: return "click_through";
         case Action::ToggleSettings: return "settings";
+        case Action::PageBack: return "page_back";
+        case Action::YouTubeHome: return "youtube_home";
     }
     return "";
 }
@@ -66,7 +68,7 @@ const char* action_id(Action action) {
 const wchar_t* action_label(Action action) {
     switch (action) {
         case Action::TogglePlay: return L"Play / pause";
-        case Action::SeekBack: return L"Back 10 s";
+        case Action::SeekBack: return L"Rewind 10 s";
         case Action::SeekForward: return L"Forward 10 s";
         case Action::VolumeUp: return L"Volume up";
         case Action::VolumeDown: return L"Volume down";
@@ -76,6 +78,8 @@ const wchar_t* action_label(Action action) {
         case Action::ToggleVisible: return L"Show / hide";
         case Action::ToggleClickThrough: return L"Click-through on / off";
         case Action::ToggleSettings: return L"Open / close settings";
+        case Action::PageBack: return L"Page back";
+        case Action::YouTubeHome: return L"YouTube home";
     }
     return L"";
 }
@@ -94,6 +98,8 @@ Hotkeys default_hotkeys() {
         Hotkey{ctrl_alt, 'H'},
         Hotkey{ctrl_alt, 'T'},
         Hotkey{ctrl_alt, 'S'},
+        Hotkey{ctrl_alt, 'B'},
+        Hotkey{ctrl_alt, 0x24},  // Home
     };
 }
 
@@ -157,6 +163,21 @@ int conflicting_action(const Hotkeys& hotkeys, int index) {
         if (i != index && hotkeys[i] == hotkeys[index]) return i;
     }
     return -1;
+}
+
+int action_for_mouse_button(const Hotkeys& hotkeys, unsigned button, unsigned modifiers) {
+    if (!is_mouse_button(button)) return -1;
+    for (int i = 0; i < kActionCount; ++i) {
+        if (hotkeys[i] == Hotkey{modifiers, button}) return i;
+    }
+    return -1;
+}
+
+bool uses_mouse_buttons(const Hotkeys& hotkeys) {
+    for (const Hotkey& h : hotkeys) {
+        if (is_mouse_button(h.key)) return true;
+    }
+    return false;
 }
 
 }  // namespace sidequest

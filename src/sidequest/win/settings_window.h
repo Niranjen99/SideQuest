@@ -75,7 +75,7 @@ private:
     HWND close_button_ = nullptr;
     Hotkeys hotkeys_;
     Callbacks callbacks_;
-    std::array<std::wstring, kActionCount> problems_;  // shown under each label
+    std::array<std::wstring, kActionCount> problems_;  // the box is outlined; the first is shown under the grid
 
     int capturing_ = -1;        // which box is waiting for keys, or -1
     unsigned live_modifiers_ = 0;  // modifiers held so far while capturing

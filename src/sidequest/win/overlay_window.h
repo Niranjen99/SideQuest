@@ -57,6 +57,8 @@ private:
 
     void register_hotkeys();
     void unregister_hotkeys();
+    bool listen_to_mouse(bool on);  // checks the mouse's side buttons ~60 times a second while on
+    void check_mouse_buttons();
     void do_action(Action action);
     void change_opacity(int step);
     std::wstring with_hotkey(const wchar_t* label, Action action) const;
@@ -96,6 +98,8 @@ private:
 
     std::array<bool, kActionCount> registered_{};  // which hotkeys Windows accepted
     bool hotkeys_paused_ = false;                  // while the Hotkeys window records keys
+    bool mouse_listening_ = false;                 // the side-button timer runs (a side button is a hotkey)
+    std::array<bool, 2> side_down_{};              // Mouse Back / Forward held at the last check
 
     std::wstring title_;   // the page's title, shown in the bar
     std::wstring status_;  // a short message shown in the bar instead of the title

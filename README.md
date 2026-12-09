@@ -44,11 +44,11 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 
 - **Tray icon:** left-click shows or hides the player. Right-click: Show/Hide, Play link from clipboard, Click-through, Settings…, Open extensions folder, **Start with Windows**, Exit. Starting SideQuest again (for example with a link) passes the link to the copy that is already running.
 
-- **Move:** point at the overlay and a bar slides in over the top of the video; drag it.
+- **Move:** point at the overlay and a see-through bar slides in over the top of the video; drag it.
 - **Resize:** while the mouse is over the overlay a thin frame appears around the video; drag it at any edge or corner. The video stays 16:9. The place and size are remembered.
 - **Play a video:** copy a YouTube link (watch, youtu.be, Shorts, live, with or without a start time), right-click the bar or frame and choose **Play link from clipboard**.
-- **Controls:** YouTube's own controls appear when you hover over the video, including the ⚙ menu for quality and speed. The right-click menu also has Play / pause, Back 10 s and Forward 10 s.
-- **Back and home:** right-click → **Back** returns to the previous page (for example from a video to your search results); **YouTube home** opens the home page.
+- **Controls:** YouTube's own controls appear when you hover over the video, including the ⚙ menu for quality and speed. The right-click menu also has Play / pause, Rewind 10 s and Forward 10 s.
+- **Back, home, hide:** the buttons on the right of the bar. **Back** returns to the previous page (for example from a video to your search results), **Home** opens YouTube's home page, and **—** hides the player to the tray (the sound keeps playing).
 - **Typing:** click into a text field (search, comments, sign-in) and the overlay takes the keyboard. Click back into your game and it goes back to never taking focus.
 - **Sign in:** without a video open the overlay shows YouTube's home page, where you can sign in. The sign-in is kept in `%LOCALAPPDATA%\SideQuest\WebView2`.
 - **Hotkeys** (work while the game has focus; change them under right-click → **Settings…**):
@@ -56,13 +56,17 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
   | Action | Default |
   | --- | --- |
   | Play / pause | Ctrl+Alt+Space |
-  | Back / forward 10 s | Ctrl+Alt+Left / Right |
+  | Rewind / forward 10 s | Ctrl+Alt+Left / Right |
   | Volume up / down | Ctrl+Alt+Up / Down |
   | Mute / unmute | Ctrl+Alt+M |
   | Opacity up / down (10% steps) | Ctrl+Alt+PageUp / PageDown |
   | Hide / show | Ctrl+Alt+H |
   | Click-through on / off | Ctrl+Alt+T |
   | Open / close Settings | Ctrl+Alt+S |
+  | Page back (like the bar's ← button) | Ctrl+Alt+B |
+  | YouTube home | Ctrl+Alt+Home |
+
+  Any action can also go on a **mouse side button** (Mouse Back / Mouse Forward, alone or with Ctrl/Alt/Shift): click its box in Settings and press the side button. SideQuest only listens; the game still gets the click.
 
 - **Looks:** right-click → **Settings…** has an opacity slider (20–100%, changes live; arrow keys and the mouse wheel work too). Right-click → **Corners**: round, small round or square. Colours follow Windows' light or dark mode.
 - **Click-through:** the mouse goes straight to the game, and the overlay turns a little more see-through. Turn it off with its hotkey.
@@ -87,8 +91,9 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 - **One copy per exe and data folder.** A named mutex (its name contains the exe's path and the `--data` folder, so a development build or a separate copy can run next to the normal one) detects a second start. The second copy finds the first one's window, which carries a hash of that key as a window property (`SetPropW`), sends it the link with `WM_COPYDATA` and exits (measured: 34 ms).
 - **Browser extensions, loaded before the first page.** WebView2 can load unpacked extensions (`AreBrowserExtensionsEnabled`, `ICoreWebView2Profile7::AddBrowserExtension`); the first page is opened only once they are in, so a blocker already works on it. WebView2 remembers extensions in the profile but can't say which folder each came from, so SideQuest keeps a small record (`installed.txt`, id and folder) and a pure, unit-tested `plan_extensions()` decides what to add, keep and remove. Two bugs the live tests found shaped it: adding an installed extension again reloads it, so it wasn't ready for the first page (ads came back after a restart); and WebView2 has two built-in extensions, which a naive "remove what isn't in the folder" deleted. Now installed ones are kept, and only extensions SideQuest added are ever removed. Measured on a fresh signed-out profile with uBlock Origin Lite: YouTube planned 0 ads per video (1–2 without it).
 - **Start with Windows without admin rights:** a value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The tray icon comes back by itself when Explorer restarts (the `TaskbarCreated` message).
-- **The bar is a separate window.** The browser is a child window that covers the overlay and takes every mouse event over the video, so nothing the overlay paints can appear on top of it. The bar is an *owned* popup window (always above its owner, topmost with it, never activated). A page script reports mouse movement (`pointermove`, at most every 250 ms), and a 200 ms cursor check runs only while the bar is showing, to hide it again. Dragging the bar releases its mouse capture and sends the overlay `WM_NCLBUTTONDOWN`/`HTCAPTION`, so Windows runs its normal move loop for the overlay.
-- **Global hotkeys with `RegisterHotKey`, not a keyboard hook.** Windows delivers `WM_HOTKEY` whichever window is active, with no code running inside the game and nothing an anti-cheat would object to. Toggles use `MOD_NOREPEAT`; seek and volume repeat while held. When Windows refuses a combination (another app owns it), the Hotkeys window says so, and menu items that could lock you out (Hide, Click-through) are greyed out.
+- **The bar is a separate window.** The browser is a child window that covers the overlay and takes every mouse event over the video, so nothing the overlay paints can appear on top of it. The bar is an *owned* popup window (always above its owner, topmost with it, never activated). A page script reports mouse movement (`pointermove`, at most every 250 ms), and a 200 ms cursor check runs only while the bar is showing, to hide it again. Dragging the bar releases its mouse capture and sends the overlay `WM_NCLBUTTONDOWN`/`HTCAPTION`, so Windows runs its normal move loop for the overlay. The bar's background is see-through so YouTube's search box shows below it, while the text and buttons stay solid: GDI can't draw with alpha, so the bar is drawn opaque into a 32-bit bitmap, each pixel then gets its alpha by colour (background about 75%, text and icons 100%), and `UpdateLayeredWindow` shows it with the overlay's opacity on top.
+- **Mouse side buttons by checking, not by listening to every mouse report.** `RegisterHotKey` only takes keyboard keys. Raw Input (`RIDEV_INPUTSINK`) would work while the game has focus, but it has no "buttons only" filter: it wakes SideQuest for every mouse report, movement included. A low-level mouse hook is worse, because every mouse event on the system would pass through SideQuest before reaching the game. So while a side button is assigned, a ~16 ms timer reads the two buttons with `GetAsyncKeyState` and fires on "up last time, down now". Measured with `QueryProcessCycleTime` (release, 1000 injected mouse moves a second): Raw Input cost about 70 million CPU cycles a second while the mouse moved (about 2% of a core); the timer costs about 3.2 million (0.09% of a core) whether the mouse moves or not, and 0 when no side button is assigned.
+- **Global hotkeys with `RegisterHotKey`, not a keyboard hook.** Windows delivers `WM_HOTKEY` whichever window is active, with no code running inside the game and nothing an anti-cheat would object to. Toggles use `MOD_NOREPEAT`; seek and volume repeat while held. When Windows refuses a combination (another app owns it), the Settings window says so. Hide and Click-through can always be undone from the tray icon.
 - **Recording a new hotkey.** Registered hotkeys are swallowed by Windows before any window sees the keys, so they are unregistered while a box is recording and registered again afterwards (also when the window loses focus, so they can't stay off). Letters and digits need a modifier, so a hotkey can't steal a key from the game.
 - **Owned windows must be raised with their owner.** The foreground hook re-raises the overlay above games that are topmost too. That call first used `SWP_NOOWNERZORDER`, which left the bar behind the game (measured order: overlay > game > bar), so dragging by the bar only sometimes worked. Without the flag the order is bar > overlay > game.
 - **Opacity and click-through.** `WS_EX_LAYERED` + `SetLayeredWindowAttributes`, tested first to work with WebView2's GPU-drawn video and with rounded corners. At 100% the style is removed, so normal use has no extra composition cost. Click-through adds `WS_EX_TRANSPARENT`.
@@ -102,13 +107,14 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 
 | What | Result |
 | --- | --- |
-| Exe size | 685 KB (WebView2 loader, JSON library and icon included, C++ runtime linked in) |
+| Exe size | 746 KB (WebView2 loader, JSON library and icon included, C++ runtime linked in) |
 | Window only, idle (phase 1) | 0 ms CPU over 30 s, 1.2 MB private memory |
 | Waiting in the tray, browser not started | 1.8 MB private memory, 11.6 MB working set, 0 browser processes |
 | Playing a 60 fps video at 480p, 480 × 270 overlay | 2.3% of the CPU (28% of one core), ~1% GPU |
 | Memory while playing (SideQuest + 8 WebView2 processes) | 998 MB working set, 697 MB private |
 | Hidden and paused, after the memory saver ran (debug build) | 0 browser processes, 2.8 MB private; back on the same video in ~3 s |
 | Focus | starting SideQuest left the active window active |
+| Mouse side-button hotkey, CPU cost (Ryzen 5 3600) | ~3.2 M cycles/s (0.09% of a core), same with the mouse moving; Raw Input was ~70 M while moving |
 
 ## Roadmap
 
@@ -119,8 +125,9 @@ Presets: `debug`, `release`, `asan` (Debug with AddressSanitizer).
 5. Release: a ready-to-run zip on GitHub Releases, built by CI from a version tag ✅
 6. Browser extensions from a folder, separate copies with `--data` ✅
 7. Memory saver while hidden, Back / YouTube home in the menu ✅
-8. Game testing (Genshin Impact: display modes, hotkeys while the game has focus)
-9. Benchmark: game FPS with and without the overlay (PresentMon scripts are in `bench/`); memory reduction
+8. Back / Home / Hide buttons on a see-through bar, mouse side buttons as hotkeys, compact Settings ✅
+9. Game testing (Genshin Impact: display modes, hotkeys while the game has focus)
+10. Benchmark: game FPS with and without the overlay (PresentMon scripts are in `bench/`); memory reduction
 
 ## License
 

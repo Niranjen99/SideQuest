@@ -46,7 +46,9 @@ TEST(Settings, FileLooksLikeThis) {
               "    \"opacity_down\": \"Ctrl+Alt+PageDown\",\n"
               "    \"show_hide\": \"Ctrl+Alt+H\",\n"
               "    \"click_through\": \"Ctrl+Alt+T\",\n"
-              "    \"settings\": \"Ctrl+Alt+S\"\n"
+              "    \"settings\": \"Ctrl+Alt+S\",\n"
+              "    \"page_back\": \"Ctrl+Alt+B\",\n"
+              "    \"youtube_home\": \"Ctrl+Alt+Home\"\n"
               "  }\n"
               "}\n");
 }
@@ -112,4 +114,22 @@ TEST(Settings, DefaultHotkeysAreValidAndDistinct) {
         EXPECT_EQ(conflicting_action(h, i), -1);
         EXPECT_STRNE(action_id(static_cast<Action>(i)), "");
     }
+}
+
+TEST(Settings, MouseButtonFindsItsAction) {
+    Hotkeys h = default_hotkeys();
+    EXPECT_FALSE(uses_mouse_buttons(h));  // the defaults are all keys
+    EXPECT_EQ(action_for_mouse_button(h, kMouseBack, 0), -1);
+
+    h[static_cast<int>(Action::SeekBack)] = Hotkey{0, kMouseBack};
+    h[static_cast<int>(Action::TogglePlay)] = Hotkey{kModCtrl, kMouseBack};
+    EXPECT_TRUE(uses_mouse_buttons(h));
+    EXPECT_EQ(action_for_mouse_button(h, kMouseBack, 0), static_cast<int>(Action::SeekBack));
+    EXPECT_EQ(action_for_mouse_button(h, kMouseBack, kModCtrl), static_cast<int>(Action::TogglePlay));
+    EXPECT_EQ(action_for_mouse_button(h, kMouseBack, kModAlt), -1);  // modifiers must match exactly
+    EXPECT_EQ(action_for_mouse_button(h, kMouseForward, 0), -1);
+    EXPECT_EQ(action_for_mouse_button(h, 0x20, kModCtrl | kModAlt), -1);  // keys aren't looked up here
+
+    const Settings back = settings_from_json(settings_to_json(Settings{.hotkeys = h}));
+    EXPECT_EQ(back.hotkeys, h);  // saved as "Mouse Back" / "Ctrl+Mouse Back" and read back
 }

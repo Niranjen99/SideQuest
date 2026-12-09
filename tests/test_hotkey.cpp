@@ -57,3 +57,16 @@ TEST(Hotkey, Check) {
     EXPECT_EQ(check_hotkey(Hotkey{kModCtrl, 0xBA}), HotkeyProblem::UnsupportedKey);  // ; (layout-dependent)
     EXPECT_EQ(check_hotkey(Hotkey{}), HotkeyProblem::None);                  // no hotkey
 }
+
+TEST(Hotkey, MouseSideButtons) {
+    EXPECT_EQ(parse_hotkey("Mouse Back"), (Hotkey{0, kMouseBack}));
+    EXPECT_EQ(parse_hotkey("ctrl + mouse forward"), (Hotkey{kModCtrl, kMouseForward}));
+    EXPECT_EQ(format_hotkey(Hotkey{kModAlt, kMouseBack}), "Alt+Mouse Back");
+    // Alone is fine: SideQuest only listens to the button, the game still gets the click.
+    EXPECT_EQ(check_hotkey(Hotkey{0, kMouseBack}), HotkeyProblem::None);
+    EXPECT_EQ(check_hotkey(Hotkey{0, kMouseForward}), HotkeyProblem::None);
+    EXPECT_TRUE(is_mouse_button(kMouseBack));
+    EXPECT_FALSE(is_mouse_button(0x01));  // the left button can't be a hotkey
+    EXPECT_TRUE(key_name(0x01).empty());
+    EXPECT_FALSE(parse_hotkey("Mouse Left"));
+}

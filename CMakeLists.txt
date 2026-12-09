@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(SideQuest VERSION 0.3.0 LANGUAGES CXX)
+project(SideQuest VERSION 0.4.0 LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "SideQuest is a Windows application and is built with MSVC.")
@@ -73,6 +73,8 @@ target_include_directories(sidequest_core PUBLIC src)
 # advapi32: registry (theme). uxtheme: dark buttons.
 target_link_libraries(sidequest_core PUBLIC sidequest_options webview2 user32 gdi32 ole32 shell32 dwmapi advapi32 uxtheme)
 target_link_libraries(sidequest_core PRIVATE nlohmann_json::nlohmann_json)
+# The version from project() above, shown in the Settings window (one place to change it).
+target_compile_definitions(sidequest_core PRIVATE SIDEQUEST_VERSION="${PROJECT_VERSION}")
 
 # The exe's resources: icon and version info. configure_file fills in the version and the icon's
 # full path (forward slashes, which the resource compiler accepts).

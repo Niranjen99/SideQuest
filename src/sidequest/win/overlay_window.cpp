@@ -41,11 +41,13 @@ constexpr UINT kSettingsClosedMessage = WM_APP + 2;
 constexpr UINT kTrayMessage = WM_APP + 3;
 constexpr UINT kFreePlayerMessage = WM_APP + 4;
 constexpr UINT_PTR kFreeTimer = 5;  // runs only while hidden
+constexpr UINT_PTR kMouseTimer = 6;  // runs only while a mouse side button is a hotkey
+constexpr UINT kMouseCheckMs = 16;   // about one frame at 60 fps; Windows rounds to its ~15.6 ms tick
 constexpr wchar_t kAutostartName[] = L"SideQuest";
 
 enum MenuId : UINT {
     kMenuPlayClipboard = 1, kMenuTogglePlay, kMenuBack, kMenuForward,
-    kMenuClickThrough, kMenuHide, kMenuSettings, kMenuExit, kMenuPageBack, kMenuHome,
+    kMenuClickThrough, kMenuSettings, kMenuExit,
     kMenuCorners = 200,  // + Corners value
 };
 
@@ -359,11 +361,23 @@ LRESULT OverlayWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             show_menu(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
             return 0;
 
+        case HoverBar::kButtonMessage:  // Back, YouTube home or Hide on the bar
+            switch (static_cast<int>(wp)) {
+                case HoverBar::kBack:
+                    if (player_) player_->go_back();
+                    break;
+                case HoverBar::kHome: open_url(L"https://www.youtube.com/"); break;
+                case HoverBar::kHide: set_hidden(true); break;
+                default: break;
+            }
+            return 0;
+
         case WM_HOTKEY:
             if (wp >= 1 && wp <= kActionCount) {
                 do_action(static_cast<Action>(wp - 1));
             }
             return 0;
+
 
         case kTrayMessage:
             // lParam is the mouse message on the tray icon.
@@ -402,7 +416,9 @@ LRESULT OverlayWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             break;
 
         case WM_TIMER:
-            if (wp == kRaiseTimer) {
+            if (wp == kMouseTimer) {
+                check_mouse_buttons();
+            } else if (wp == kRaiseTimer) {
                 KillTimer(hwnd_, kRaiseTimer);
                 raise_to_top(hwnd_);
             } else if (wp == kBarTimer) {
@@ -549,6 +565,7 @@ void OverlayWindow::show_bar() {
     if (hidden_ || click_through_) return;
     show_frame();
     bar_->set_text(bar_text());
+    bar_->set_back_enabled(player_ && player_->can_go_back());
     bar_->show();
     SetTimer(hwnd_, kBarTimer, kBarCheckMs, nullptr);
 }
@@ -589,10 +606,18 @@ std::wstring OverlayWindow::bar_text() const {
 // Global hotkeys: Windows delivers WM_HOTKEY to us whichever window is active, the game included.
 // The ID is the action's index + 1. Toggles get MOD_NOREPEAT (one action per press, however long
 // the key is held); seek and volume repeat while held.
+//
+// The mouse's side buttons can't be registered that way, so for them the overlay checks the buttons
+// itself (listen_to_mouse), and only while at least one hotkey uses a side button.
 void OverlayWindow::register_hotkeys() {
     unregister_hotkeys();
+    const bool mouse = uses_mouse_buttons(settings_.hotkeys) && listen_to_mouse(true);
     for (int i = 0; i < kActionCount; ++i) {
         const Hotkey& h = settings_.hotkeys[i];
+        if (is_mouse_button(h.key)) {
+            registered_[i] = mouse;
+            continue;
+        }
         const UINT flags = h.modifiers | (repeats(static_cast<Action>(i)) ? 0 : MOD_NOREPEAT);
         registered_[i] = !h.empty() && RegisterHotKey(hwnd_, i + 1, flags, h.key);
     }
@@ -601,6 +626,46 @@ void OverlayWindow::register_hotkeys() {
 void OverlayWindow::unregister_hotkeys() {
     for (int i = 0; i < kActionCount; ++i) {
         UnregisterHotKey(hwnd_, i + 1);
+    }
+    listen_to_mouse(false);
+}
+
+// Why a timer and not Raw Input: Raw Input (RIDEV_INPUTSINK) has no "buttons only" filter, so it
+// wakes SideQuest for every mouse report, movement included. Measured (release, 1000 moves a second,
+// Ryzen 5 3600): ~70 million CPU cycles a second, about 2% of a core, and gaming mice send up to 8000.
+// A low-level mouse hook is worse: every mouse event on the system would pass through SideQuest
+// before reaching the game. Checking the two buttons with GetAsyncKeyState every ~16 ms measured
+// ~3.2 million cycles a second (about 0.09% of a core) whatever the mouse does, adds at most one
+// frame of delay, and like Raw Input it only looks: the game still gets every click.
+bool OverlayWindow::listen_to_mouse(bool on) {
+    if (on == mouse_listening_) return true;
+    if (on) {
+        if (!SetTimer(hwnd_, kMouseTimer, kMouseCheckMs, nullptr)) return false;
+        // A button already held when listening starts (just recorded in Settings) isn't a press.
+        side_down_ = {GetAsyncKeyState(VK_XBUTTON1) < 0, GetAsyncKeyState(VK_XBUTTON2) < 0};
+    } else {
+        KillTimer(hwnd_, kMouseTimer);
+    }
+    mouse_listening_ = on;
+    return true;
+}
+
+// A press is "up at the last check, down now". The keyboard belongs to the game, so this thread's
+// own key state (GetKeyState) isn't updated; GetAsyncKeyState is the real state right now.
+void OverlayWindow::check_mouse_buttons() {
+    const unsigned buttons[2] = {kMouseBack, kMouseForward};
+    for (int i = 0; i < 2; ++i) {
+        const bool down = GetAsyncKeyState(static_cast<int>(buttons[i])) < 0;
+        const bool pressed = down && !side_down_[i];
+        side_down_[i] = down;
+        if (!pressed) continue;
+        unsigned mods = 0;
+        if (GetAsyncKeyState(VK_CONTROL) < 0) mods |= kModCtrl;
+        if (GetAsyncKeyState(VK_MENU) < 0) mods |= kModAlt;
+        if (GetAsyncKeyState(VK_SHIFT) < 0) mods |= kModShift;
+        if (GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0) mods |= kModWin;
+        const int action = action_for_mouse_button(settings_.hotkeys, buttons[i], mods);
+        if (action >= 0) do_action(static_cast<Action>(action));
     }
 }
 
@@ -617,6 +682,17 @@ void OverlayWindow::do_action(Action action) {
         case Action::OpacityDown: change_opacity(-kOpacityHotkeyStep); break;
         case Action::ToggleVisible: set_hidden(!hidden_); break;
         case Action::ToggleClickThrough: set_click_through(!click_through_); break;
+        case Action::PageBack:
+            // Same as the bar's Back button. Nothing to do while the browser is closed (memory saver).
+            if (player_ && player_->can_go_back()) {
+                player_->go_back();
+            } else {
+                show_status(L"No page to go back to");
+            }
+            break;
+        case Action::YouTubeHome:
+            if (player_) player_->open(L"https://www.youtube.com/");
+            break;
         case Action::ToggleSettings:
             // Open it, or close it if it is already open, so the same keys take you back to the game.
             if (settings_window_) {
@@ -763,6 +839,8 @@ void OverlayWindow::ensure_player() {
     callbacks.title_changed = [this](const std::wstring& title) {
         title_ = title;
         bar_->set_text(bar_text());
+        // A new title means a new page, so Back may have become possible.
+        bar_->set_back_enabled(player_ && player_->can_go_back());
     };
     callbacks.error = [this](const std::wstring& error) {
         title_ = error;
@@ -843,23 +921,19 @@ void OverlayWindow::show_menu(POINT screen_point) {
         AppendMenuW(corners, MF_STRING | checked, kMenuCorners + i, corner_names[i]);
     }
 
-    // Click-through and Hide can always be undone from the tray icon, even without their hotkeys.
+    // Click-through can always be undone from the tray icon, even without its hotkey. Back, YouTube
+    // home and Hide are buttons on the bar.
 
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kMenuPlayClipboard, L"Play link from clipboard");
-    // Greyed out when there is no page to go back to.
-    AppendMenuW(menu, MF_STRING | (player_ && player_->can_go_back() ? 0 : MF_GRAYED), kMenuPageBack, L"Back");
-    AppendMenuW(menu, MF_STRING, kMenuHome, L"YouTube home");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuTogglePlay, with_hotkey(L"Play / pause", Action::TogglePlay).c_str());
-    AppendMenuW(menu, MF_STRING, kMenuBack, with_hotkey(L"Back 10 s", Action::SeekBack).c_str());
+    AppendMenuW(menu, MF_STRING, kMenuBack, with_hotkey(L"Rewind 10 s", Action::SeekBack).c_str());
     AppendMenuW(menu, MF_STRING, kMenuForward, with_hotkey(L"Forward 10 s", Action::SeekForward).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(corners), L"Corners");
     AppendMenuW(menu, MF_STRING, kMenuClickThrough,
                 with_hotkey(L"Click-through", Action::ToggleClickThrough).c_str());
-    AppendMenuW(menu, MF_STRING, kMenuHide,
-                with_hotkey(L"Hide", Action::ToggleVisible).c_str());
     AppendMenuW(menu, MF_STRING, kMenuSettings, with_hotkey(L"Settings…", Action::ToggleSettings).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit SideQuest");
@@ -880,15 +954,10 @@ void OverlayWindow::show_menu(POINT screen_point) {
     }
     switch (command) {
         case kMenuPlayClipboard: play_clipboard_link(); break;
-        case kMenuPageBack:
-            if (player_) player_->go_back();
-            break;
-        case kMenuHome: open_url(L"https://www.youtube.com/"); break;
         case kMenuTogglePlay: do_action(Action::TogglePlay); break;
         case kMenuBack: do_action(Action::SeekBack); break;
         case kMenuForward: do_action(Action::SeekForward); break;
         case kMenuClickThrough: set_click_through(true); break;
-        case kMenuHide: set_hidden(true); break;
         case kMenuSettings: open_settings_window(); break;
         case kMenuExit: DestroyWindow(hwnd_); break;
         default: break;

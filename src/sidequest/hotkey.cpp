@@ -18,7 +18,7 @@ constexpr std::array kNamedKeys{
     NamedKey{0x23, "End"},      NamedKey{0x24, "Home"},   NamedKey{0x25, "Left"},
     NamedKey{0x26, "Up"},       NamedKey{0x27, "Right"},  NamedKey{0x28, "Down"},
     NamedKey{0x2D, "Insert"},   NamedKey{0x2E, "Delete"}, NamedKey{0x6B, "NumpadPlus"},
-    NamedKey{0x6D, "NumpadMinus"},
+    NamedKey{0x6D, "NumpadMinus"}, NamedKey{kMouseBack, "Mouse Back"}, NamedKey{kMouseForward, "Mouse Forward"},
 };
 
 bool equals_ci(std::string_view a, std::string_view b) {
@@ -109,7 +109,7 @@ HotkeyProblem check_hotkey(const Hotkey& hotkey) {
     if (hotkey.empty()) return HotkeyProblem::None;  // "no hotkey" is always allowed
     if (key_name(hotkey.key).empty()) return HotkeyProblem::UnsupportedKey;
     const bool function_key = hotkey.key >= 0x70 && hotkey.key <= 0x87;
-    if (hotkey.modifiers == 0 && !function_key) return HotkeyProblem::NeedsModifier;
+    if (hotkey.modifiers == 0 && !function_key && !is_mouse_button(hotkey.key)) return HotkeyProblem::NeedsModifier;
     return HotkeyProblem::None;
 }
 
